@@ -189,10 +189,11 @@ export function AudioSinks({ streams, sinkId }: { streams: [string, MediaStream]
 
 // One labelled section of the device picker (Camera / Microphone / Speaker). With
 // no explicit choice yet, the first device is shown as active (the browser default).
-export function DeviceGroup({ label, items, value, onPick }: { label: string; items: MediaDeviceInfo[]; value: string; onPick: (id: string) => void }) {
+export function DeviceGroup({ label, items, value, onPick, note, testid }: { label: string; items: MediaDeviceInfo[]; value: string; onPick: (id: string) => void; note?: string; testid?: string }) {
   return (
-    <div className="py-1 border-t border-[color:var(--line-soft)] first:border-t-0">
+    <div data-testid={testid} className="py-1 border-t border-[color:var(--line-soft)] first:border-t-0">
       <p className="px-3 pt-1 pb-0.5 text-[0.66rem] font-semibold uppercase tracking-wide text-ink-faint">{label}</p>
+      {note && <p className="px-3 pb-1 text-[0.72rem] text-ink-faint">{note}</p>}
       {items.length === 0
         ? <p className="px-3 py-1 text-[0.82rem] text-ink-faint/70">—</p>
         : items.map((d, i) => (

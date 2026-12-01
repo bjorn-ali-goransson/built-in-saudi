@@ -696,6 +696,28 @@ test('device picker lists camera, microphone and speaker', async ({ browser }) =
   await c.close()
 })
 
+test('with no outputs listed (a phone), the inputs are labelled as choosing the speaker too', async ({ browser }) => {
+  const c = await ctx(browser, base)
+  // Android Chrome and iOS Safari list the headset and speakerphone as inputs only.
+  await c.addInitScript(() => {
+    const md = navigator.mediaDevices
+    const real = md.enumerateDevices.bind(md)
+    md.enumerateDevices = async () => (await real()).filter((d) => d.kind !== 'audiooutput')
+  })
+  const p = await c.newPage()
+  await p.goto('/en/apps/calls')
+  await p.getByTestId('call-name').fill('Host')
+  await p.getByTestId('call-start').click()
+  await expect(p.getByTestId('calls-live')).toBeVisible({ timeout: 15_000 })
+  await closeShare(p)
+  await p.getByTestId('call-devices').click()
+  const mic = p.getByTestId('call-devices-mic')
+  await expect(mic).toContainText('Microphone and speaker')
+  await expect(mic).toContainText('The sound plays on the one you pick.')
+  await expect(p.getByText('Speaker', { exact: true })).toHaveCount(0)
+  await c.close()
+})
+
 test('mobile: the bottom bar has an icon per dock panel beside the mic, and the invite is a share icon', async ({ browser }) => {
   const c = await ctx(browser, base)
   const p = await c.newPage()

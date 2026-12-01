@@ -1898,7 +1898,11 @@ export default function CallsTool() {
     <Menu testid={up ? 'call-devices-m' : 'call-devices'} align="end" up={up} triggerClass="grid place-items-center h-9 min-w-9 px-2 rounded-md border-0 bg-transparent text-ink-soft hover:bg-[color-mix(in_srgb,var(--ink)_8%,transparent)] hover:text-ink cursor-pointer [&_svg]:w-[18px] [&_svg]:h-[18px]" trigger={<CogIcon />}>
       <div className="min-w-[13rem] max-w-[80vw]">
         <DeviceGroup label={s.camera} items={cams} value={camId} onPick={(id) => { setCamId(id); rtc.current?.switchCamera(id) }} />
-        <DeviceGroup label={s.microphone} items={mics} value={micId} onPick={(id) => { setMicId(id); rtc.current?.switchMic(id) }} />
+        {/* Phones (Android Chrome, iOS Safari) list no outputs at all: the headset,
+                speakerphone and Bluetooth routes come as inputs, and picking one moves
+                the sound there too. So with no outputs listed, say so on the inputs. */}
+            <DeviceGroup testid="call-devices-mic" label={spks.length ? s.microphone : s.micSpeaker} note={spks.length ? undefined : s.micSpeakerNote}
+              items={mics} value={micId} onPick={(id) => { setMicId(id); rtc.current?.switchMic(id) }} />
         {spks.length > 0 && <DeviceGroup label={s.speaker} items={spks} value={spkId} onPick={setSpkId} />}
       </div>
     </Menu>
