@@ -7642,6 +7642,25 @@ from the URL) to make that a config flip, not a rewrite. Trend home toward a
   while visible, 20s hidden. Web push (shared VAPID) goes to every subscription
   on the poll when the set of slots that suit everyone who answered changes, and
   only then; 404/410 drops the subscription.
+- **Prayer-times calendar feed** (`functions/prayerCalendar.js` over
+  `functions/prayerCalendarCore.js`, one public GET `prayer-calendar`; the
+  "Add to calendar" sheet in Prayer Times, `src/tools/prayer-times/feed.ts`):
+  an `.ics` address calendar apps subscribe to. **Stateless**: the query string
+  (`lat lng tz lang p d name`) is the whole subscription, so nothing is stored,
+  nothing is in TTL, and `my-data` has nothing to cover. Each read recomputes a
+  week back and 60 days ahead (Umm al-Qura via `adhan`); UIDs are
+  `date-prayer-place`, so a refresh updates rather than duplicates. Times are
+  UTC `Z`; the DAYS are the location's, via `Intl`, built with the local
+  `Date` constructor because adhan reads dates back with local getters
+  (server zone independent). `Cache-Control: public, max-age=21600`.
+  Google takes `webcal:` in `calendar.google.com/calendar/r?cid=`, Apple opens
+  `webcal:` itself, Outlook takes `https:` in `outlook.live.com/…/addfromweb?url=`.
+  Google ignores `REFRESH-INTERVAL` and VALARMs in subscriptions, so this is
+  for seeing the times, not for alerts. **A city is sent at its exact
+  coordinates, "my location" at two decimals** (about 1 km; the address is in
+  request logs, the Privacy page says so): two decimals moved Makkah's sunrise
+  from 06:30 to 06:29, so rounding a public city bought nothing and cost a
+  disagreement with the page; for your own position it can cost a minute.
 - **Functions deploy = CI** (not manual gcloud): `.github/workflows/deploy-functions.yml`
   deploys on any `functions/**` change — **only the functions that change touches**,
   six at a time (`scripts/functions-plan.mjs` maps each module to its handlers: a

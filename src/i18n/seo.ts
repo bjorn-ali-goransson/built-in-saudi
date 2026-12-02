@@ -229,12 +229,12 @@ export const liveToolSeo: ToolSeo[] = [
     en: {
       name: 'Prayer Times',
       description:
-        'Accurate daily prayer times using the Umm al-Qura method for your city or location — computed in your browser, with optional notifications a few minutes before each prayer.',
+        'Accurate daily prayer times using the Umm al-Qura method for your city or location — computed in your browser, with optional notifications a few minutes before each prayer and a feed to subscribe your calendar to.',
     },
     ar: {
       name: 'مواقيت الصلاة',
       description:
-        'مواقيت صلاة يومية دقيقة بطريقة أم القرى لمدينتك أو موقعك — تُحسب داخل متصفحك، مع تنبيهات اختيارية قبل كل صلاة بدقائق.',
+        'مواقيت صلاة يومية دقيقة بطريقة أم القرى لمدينتك أو موقعك — تُحسب داخل متصفحك، مع تنبيهات اختيارية قبل كل صلاة بدقائق، ورابط تشترك به من تقويمك.',
     },
   },
   {

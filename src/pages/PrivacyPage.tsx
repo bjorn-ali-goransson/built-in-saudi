@@ -75,6 +75,7 @@ const STR: Record<'en' | 'ar', { title: string; updated: string; intro: string; 
           'If you choose “my location” instead of picking a city from the list, your browser asks a third-party service (BigDataCloud) to turn those coordinates into a city name for the label the tool shows. That single lookup goes straight from your browser and we never see it; picking a city from the list makes no request at all.',
           'Switching on prayer or adhkar alerts is different, and this is the one place where your location is stored. A notification has to arrive when you are not on the site, so we save your coordinates, timezone, city label and your device’s notification subscription on our server, and use them only to work out when each alert is due.',
           'That record is anonymous — no account is attached to it — so “Delete my data” below cannot find it. Turn alerts off in the Prayer Times or Adhkar tool and it is deleted immediately. It is also deleted automatically after 90 days if your device stops accepting notifications.',
+          '“Add to calendar” stores nothing: every setting is in the link itself, and your calendar app fetches it from our server every few hours to have the times worked out again. The link holds the place name and its coordinates (your own location rounded to about a kilometre), which can appear in our server’s request logs as any address does. Unsubscribe in your calendar app and it all stops.',
         ],
       },
       {
@@ -169,6 +170,7 @@ const STR: Record<'en' | 'ar', { title: string; updated: string; intro: string; 
           'إذا اخترت «موقعي» بدل اختيار مدينة من القائمة، فإن متصفحك يسأل خدمة خارجية (BigDataCloud) لتحويل تلك الإحداثيات إلى اسم مدينة يظهر في الأداة. يذهب هذا الطلب الواحد من متصفحك مباشرةً ولا نراه نحن؛ أما اختيار مدينة من القائمة فلا يُرسل أي طلب إطلاقًا.',
           'أما تفعيل تنبيهات الصلاة أو الأذكار فمختلف، وهو الموضع الوحيد الذي يُخزَّن فيه موقعك. فالإشعار يجب أن يصلك وأنت خارج الموقع، لذلك نحفظ إحداثياتك ومنطقتك الزمنية واسم مدينتك واشتراك الإشعارات لجهازك على خادمنا، ونستخدمها فقط لحساب موعد كل تنبيه.',
           'هذا السجل مجهول — لا حساب مرتبط به — لذا لا يستطيع «احذف بياناتي» أدناه العثور عليه. أوقف التنبيهات من أداة أوقات الصلاة أو الأذكار فيُحذف فورًا. ويُحذف تلقائيًا بعد ٩٠ يومًا إذا توقّف جهازك عن قبول الإشعارات.',
+          'أما «أضِف إلى التقويم» فلا يخزّن شيئًا: إعداداتك كلها داخل الرابط نفسه، ويطلبه تطبيق تقويمك من خادمنا كل بضع ساعات فتُحسب الأوقات من جديد. يحمل الرابط اسم المكان وإحداثياته (وموقعك أنت مقرَّبًا إلى نحو كيلومتر)، وقد تظهر في سجلات طلبات الخادم كما يظهر أي رابط. ألغِ الاشتراك من تطبيق التقويم فيتوقف كل شيء.',
         ],
       },
       {

@@ -23,6 +23,8 @@ import './todo.js'
 import './meet.js'
 // Find a Time: passkey people, group availability polls, consensus pushes (findTime).
 import './findTime.js'
+// The prayer-times calendar feed (prayerCalendar): stateless .ics, no storage.
+import './prayerCalendar.js'
 
 const { Firestore } = firestore
 const db = new Firestore()
