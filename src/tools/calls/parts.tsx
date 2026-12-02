@@ -60,12 +60,17 @@ export function StreamVideo({ stream, className, muted, mirror, onSize }: { stre
 }
 
 // The host's "Waiting in the lobby" list — a card of guests with a Let-in button.
-export function LobbyList({ waiting, admit, hint, title, admitLabel, leftLabel, leftAt, locale, left, live, staleIds }: { waiting: [string, PeerInfo][]; admit: (id: string) => void; hint: string; title: string; admitLabel: string; leftLabel: string; leftAt?: (at: number, locale: string) => string; locale?: string; left?: { id: string; name: string; at?: number }[]; live?: boolean; staleIds?: Set<string> }) {
+export function LobbyList({ waiting, admit, hint, title, admitLabel, leftLabel, leftAt, locale, left, live, staleIds, dismiss, dismissLabel }: { waiting: [string, PeerInfo][]; admit: (id: string) => void; hint: string; title: string; admitLabel: string; leftLabel: string; leftAt?: (at: number, locale: string) => string; locale?: string; left?: { id: string; name: string; at?: number }[]; live?: boolean; staleIds?: Set<string>; dismiss?: () => void; dismissLabel?: string }) {
   const gone = left || []
   if (waiting.length === 0 && gone.length === 0) return live ? null : <p className="max-w-[30rem] text-[0.85rem] text-ink-faint">{hint}</p>
   return (
     <div className="max-w-[30rem] rounded-lg border border-[color:var(--line)] bg-[var(--surface)] p-4 flex flex-col gap-2.5" data-testid={live ? 'call-lobby-live' : 'call-lobby'}>
-      <p className="text-[0.82rem] font-semibold text-ink-soft flex items-center justify-between">{title} <span className="font-mono text-ink-faint">{waiting.length}</span></p>
+      <p className="text-[0.82rem] font-semibold text-ink-soft flex items-center justify-between gap-2">
+        <span className="flex-1">{title}</span>
+        <span className="font-mono text-ink-faint">{waiting.length}</span>
+        {dismiss && <button type="button" onClick={dismiss} aria-label={dismissLabel} title={dismissLabel} data-testid="call-lobby-dismiss"
+          className="-my-1 -me-2 h-7 w-7 grid place-items-center rounded-md bg-transparent border-0 text-ink-faint hover:text-ink hover:bg-[color-mix(in_srgb,var(--ink)_8%,transparent)] cursor-pointer text-[1rem] leading-none">✕</button>}
+      </p>
       {waiting.map(([id, info]) => (
         <div key={id} className={`flex items-center gap-3 transition-opacity duration-500 ${staleIds?.has(id) ? 'opacity-40' : ''}`}>
           <span className="w-8 h-8 rounded-full bg-[color-mix(in_srgb,var(--color-green-400)_22%,transparent)] text-green-700 grid place-items-center text-[0.78rem] font-semibold shrink-0" aria-hidden="true">{initials(info.name)}</span>
@@ -184,10 +189,11 @@ export function AudioSinks({ streams, sinkId }: { streams: [string, MediaStream]
 
 // One labelled section of the device picker (Camera / Microphone / Speaker). With
 // no explicit choice yet, the first device is shown as active (the browser default).
-export function DeviceGroup({ label, items, value, onPick }: { label: string; items: MediaDeviceInfo[]; value: string; onPick: (id: string) => void }) {
+export function DeviceGroup({ label, items, value, onPick, note, testid }: { label: string; items: MediaDeviceInfo[]; value: string; onPick: (id: string) => void; note?: string; testid?: string }) {
   return (
-    <div className="py-1 border-t border-[color:var(--line-soft)] first:border-t-0">
+    <div data-testid={testid} className="py-1 border-t border-[color:var(--line-soft)] first:border-t-0">
       <p className="px-3 pt-1 pb-0.5 text-[0.66rem] font-semibold uppercase tracking-wide text-ink-faint">{label}</p>
+      {note && <p className="px-3 pb-1 text-[0.72rem] text-ink-faint">{note}</p>}
       {items.length === 0
         ? <p className="px-3 py-1 text-[0.82rem] text-ink-faint/70">—</p>
         : items.map((d, i) => (
@@ -239,6 +245,22 @@ export function useSpeaking(stream: MediaStream | null, active: boolean): boolea
 // talking. Keeps one analyser per id and rebuilds only when the set of ids or their
 // audio tracks changes — a roster re-render doesn't tear every AudioContext down.
 // Same tap-only approach as useSpeaking: never connected to output, so no echo.
+/** The names last said to be speaking, kept for `holdMs` after they fall silent.
+ *  The speaking detector lets go after 350 ms (right for a tile's highlight), but a
+ *  pill that comes and goes with every breath is unreadable; it stays put across a
+ *  pause and changes at once when somebody else speaks. */
+export function useLingering(names: string[], holdMs: number): string[] {
+  const [shown, setShown] = useState<string[]>(names)
+  const key = names.join('\u0000')
+  useEffect(() => {
+    if (names.length) { setShown(names); return }
+    const t = window.setTimeout(() => setShown([]), holdMs)
+    return () => window.clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, holdMs])
+  return shown
+}
+
 export function useSpeakingSet(streams: [string, MediaStream][]): Set<string> {
   const [speaking, setSpeaking] = useState<Set<string>>(() => new Set())
   // A cheap signature so the effect only re-runs when a stream/track actually changes.
@@ -309,7 +331,7 @@ export function DebugPanel({ diag, mic, cam }: { diag: DiagSnapshot | null; mic:
 
 // A participant square. The <video> stays mounted whenever there's a stream; it's
 // always muted (audio is handled by the AudioSinks above), the avatar overlays it.
-export function ParticipantTile({ name, stream, camOn, muted, self, onMute, muteLabel, idle, idleLabel, onSize, onAdd, added, addLabel, addedLabel, speaking, pending, pendingLabel, onVerify, verifyLabel }: { name: string; stream?: MediaStream | null; camOn: boolean; muted: boolean; self: boolean; onMute?: () => void; muteLabel: string; idle?: boolean; idleLabel?: string; onSize?: (cssPx: number) => void; onAdd?: () => void; added?: boolean; addLabel?: string; addedLabel?: string; speaking?: boolean; pending?: boolean; pendingLabel?: string; onVerify?: () => void; verifyLabel?: string }) {
+export function ParticipantTile({ name, stream, camOn, muted, self, onMute, muteLabel, idle, idleLabel, reconnecting, reconnectingLabel, onSize, onAdd, added, addLabel, addedLabel, speaking, pending, pendingLabel, onVerify, verifyLabel }: { name: string; stream?: MediaStream | null; camOn: boolean; muted: boolean; self: boolean; onMute?: () => void; muteLabel: string; idle?: boolean; idleLabel?: string; reconnecting?: boolean; reconnectingLabel?: string; onSize?: (cssPx: number) => void; onAdd?: () => void; added?: boolean; addLabel?: string; addedLabel?: string; speaking?: boolean; pending?: boolean; pendingLabel?: string; onVerify?: () => void; verifyLabel?: string }) {
   const ref = useRef<HTMLVideoElement>(null)
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => { const el = ref.current; if (el && stream && el.srcObject !== stream) { el.srcObject = stream; el.play?.().catch(() => {}) } }, [stream])
@@ -328,8 +350,15 @@ export function ParticipantTile({ name, stream, camOn, muted, self, onMute, mute
     <div ref={box} data-speaking={speaking ? '1' : undefined} className={`group relative w-full aspect-square max-[640px]:aspect-auto max-[640px]:h-full max-[640px]:min-h-0 min-w-0 overflow-hidden bg-[color-mix(in_srgb,var(--ink)_8%,var(--surface))] transition-[opacity,filter] duration-500 ${idle ? 'opacity-40 grayscale' : ''} ${speaking ? 'ring-2 ring-inset ring-green-400' : ''}`} title={idle ? idleLabel : undefined}>
       {stream && <video ref={ref} autoPlay playsInline muted className={`absolute inset-0 w-full h-full object-cover ${self ? '-scale-x-100' : ''} ${camOn ? '' : 'invisible'}`} />}
       {!camOn && <div className="absolute inset-0 grid place-items-center bg-[color-mix(in_srgb,var(--ink)_8%,var(--surface))] text-ink-faint/60"><UsersIcon className="w-9 h-9" /></div>}
-      {idle && <span className="absolute top-1.5 end-1.5 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-black/30 animate-pulse" aria-hidden="true" />}
-      <div className={`absolute inset-x-0 bottom-0 flex items-center gap-1.5 px-2 py-1 text-white text-[0.72rem] transition-colors ${speaking ? 'bg-green-700/75' : 'bg-black/45'}`}>
+      {/* The connection broke and is being rebuilt: say so over their picture. */}
+      {reconnecting && (
+        <div className="absolute inset-0 grid place-items-center bg-black/35" data-testid="call-tile-reconnecting">
+          <span role="status" aria-label={reconnectingLabel} title={reconnectingLabel} className="inline-block size-9 rounded-full border-[3px] border-white/40 border-t-white animate-[spin_0.8s_linear_infinite]" />
+        </div>
+      )}
+      {idle && !reconnecting && <span className="absolute top-1.5 end-1.5 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-black/30 animate-pulse" aria-hidden="true" />}
+      {/* A fixed height: every tile's tag lines up whatever controls it holds. */}
+      <div className={`absolute inset-x-0 bottom-0 flex items-center gap-1.5 px-2 h-6 text-white text-[0.72rem] transition-colors ${speaking ? 'bg-green-700/75' : 'bg-black/45'}`} data-testid="call-tag">
         {muted ? <MicOffIcon className="w-3.5 h-3.5 text-red-300 shrink-0" /> : <MicIcon className={`w-3.5 h-3.5 shrink-0 ${speaking ? 'text-green-100' : ''}`} />}
         <span className={`truncate flex-1 ${speaking ? 'font-semibold' : ''}`}>{name}{self ? ' ·' : ''}</span>
         {/* They publish a call-me link → offer to keep them (#221). Stays visible
@@ -342,7 +371,7 @@ export function ParticipantTile({ name, stream, camOn, muted, self, onMute, mute
         )}
         {!self && onVerify && (
           <button type="button" onClick={onVerify} title={verifyLabel} aria-label={verifyLabel} data-testid="call-verify"
-            className="opacity-70 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 grid place-items-center w-5 h-5 rounded bg-white/15 hover:bg-white/30 text-white border-0 cursor-pointer transition-opacity">
+            className="opacity-70 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 hover:opacity-100 focus-visible:opacity-100 grid place-items-center shrink-0 p-0 bg-transparent text-white border-0 cursor-pointer transition-opacity">
             <ShieldIcon className="w-3.5 h-3.5" />
           </button>
         )}

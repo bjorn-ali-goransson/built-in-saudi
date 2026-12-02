@@ -120,7 +120,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
   const isGuestSecret = (g) => typeof g === 'string' && g.length >= 16 && g.length <= 128
   /** What anybody may know about a slot: the time, its length, how it is being
    *  agreed, and who has confirmed. Never the secrets or the subscriptions. */
-  const publicSlot = (m) => (m.slot ? { at: m.slot.at, minutes: m.slot.minutes, mode: m.slot.mode, organiser: !!m.slot.org, guest: !!m.slot.guest, title: m.slot.title || '', by: m.slot.by || '', hours: m.slot.hours || null } : null)
+  const publicSlot = (m) => (m.slot ? { at: m.slot.at, minutes: m.slot.minutes, mode: m.slot.mode, organiser: !!m.slot.org, guest: !!m.slot.guest, title: m.slot.title || '', by: m.slot.by || '', with: m.slot.with || '', hours: m.slot.hours || null, gtz: m.slot.gtz || '' } : null)
   /** The address a notification opens: the meeting's own link for the guest,
    *  the schedule page for the organiser, each carrying the status as it is. */
   function linkFor(code, m, role) {
@@ -130,6 +130,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
     if (sl?.minutes) q.set('dur', String(sl.minutes))
     if (sl?.title) q.set('title', sl.title)
     if (sl?.by && role === 'guest') q.set('by', sl.by)
+    if (sl?.with) q.set('with', sl.with)
     const ok = (sl?.org ? 'o' : '') + (sl?.guest ? 'g' : '')
     if (ok) q.set('ok', ok)
     return `${SITE}${role === 'guest' ? '/call/join' : '/schedule'}?${q.toString().replace(/%3A/g, ':')}`
@@ -138,17 +139,35 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
     en: {
       proposed: (by) => [`${by || 'The organiser'} proposed a time`, 'Open the invitation to confirm it.'],
       pick: (by) => [`${by || 'The organiser'} asks you to pick a time`, 'Open the invitation to choose one.'],
-      picked: (g) => [`${g || 'Your guest'} picked a time`, 'Open the meeting to confirm it.'],
+      picked: (g, when) => [`${g || 'Your guest'} picked a time`, when ? `${when}. Open the meeting to confirm it.` : 'Open the meeting to confirm it.'],
       agreed: (g) => [`${g || 'Your guest'} confirmed the time`, 'The meeting is agreed.'],
       confirmed: (by) => [`${by || 'The organiser'} confirmed the time`, 'The meeting is agreed.'],
+      cleared: (by) => [`${by || 'The organiser'} withdrew the time`, 'Your answer no longer applies. Open the invitation to see it.'],
     },
     ar: {
       proposed: (by) => [`${by || 'المنظّم'} اقترح موعدًا`, 'افتح الدعوة لتأكيده.'],
       pick: (by) => [`${by || 'المنظّم'} يطلب منك اختيار موعد`, 'افتح الدعوة لتختار موعدًا.'],
-      picked: (g) => [`${g || 'ضيفك'} اختار موعدًا`, 'افتح الاجتماع لتأكيده.'],
+      picked: (g, when) => [`${g || 'ضيفك'} اختار موعدًا`, when ? `${when}. افتح الاجتماع لتأكيده.` : 'افتح الاجتماع لتأكيده.'],
       agreed: (g) => [`${g || 'ضيفك'} أكّد الموعد`, 'تم الاتفاق على الاجتماع.'],
       confirmed: (by) => [`${by || 'المنظّم'} أكّد الموعد`, 'تم الاتفاق على الاجتماع.'],
+      cleared: (by) => [`${by || 'المنظّم'} ألغى الموعد`, 'لم يعد ردّك ساريًا. افتح الدعوة لترى ذلك.'],
     },
+  }
+  // The time a push names, on the receiving device's own clock and with its
+  // weekday: "Kamran picked a time" alone made the organiser open the page to
+  // learn which day it was (a user's report). A device that did not say its
+  // zone (an older page) is told in the organiser's hours' zone, else UTC.
+  function whenFor(slot, s) {
+    const at = slot?.at
+    if (!at) return ''
+    const tz = s.tz || slot.hours?.tz || 'UTC'
+    try {
+      return new Intl.DateTimeFormat(s.locale === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: tz }).format(new Date(at))
+    } catch { return '' }
+  }
+  const cleanTz = (tz) => {
+    if (typeof tz !== 'string' || tz.length > 64) return ''
+    try { new Intl.DateTimeFormat('en', { timeZone: tz }); return tz } catch { return '' }
   }
   // A push to every device the other side gave us. A subscription the push
   // service says is gone (404/410) is dropped, so a dead phone is not asked
@@ -159,7 +178,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
     if (!subs.length) return m
     const keep = []
     for (const s of subs) {
-      const [title, body] = (TEXT[s.locale] || TEXT.en)[kind](who)
+      const [title, body] = (TEXT[s.locale] || TEXT.en)[kind](who, whenFor(m.slot, s))
       try {
         await notify(s.sub, { title, body, url: linkFor(code, m, role), tag: `sk-${code}` })
         keep.push(s)
@@ -174,21 +193,57 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
   const cleanMinutes = (n) => { const v = Math.round(Number(n)); return v > 0 && v <= 24 * 60 ? v : 0 }
   /** The hours a guest may pick in: weekdays (0 = Sunday), and a span of the
    *  day in minutes, on the organiser's wall clock in their time zone. */
+  // The hours a guest may pick in are a week: for each weekday (0 = Sunday),
+  // the spans of the day open on the organiser's clock, in minutes. An older
+  // page sends one span for a set of days (`days`, `from`, `to`), read here as
+  // that week; and `days`, `from` and `to` are written back alongside
+  // (the days with any span, the earliest start and the latest end), so an
+  // older page reading a slot still finds what it knows.
+  //
+  // Or, once the organiser has opened particular hours on particular dates,
+  // `open`: those spans as instants (ms), and nothing else is open. Only the
+  // coming year, a few hundred spans at most.
   function cleanHours(h) {
     if (!h || typeof h !== 'object') return null
-    const days = [...new Set((Array.isArray(h.days) ? h.days : []).map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b)
-    const from = Math.round(Number(h.from)), to = Math.round(Number(h.to))
     const tz = clean(h.tz, 64)
-    if (!days.length || !(from >= 0 && to <= 24 * 60 && from < to) || !tz) return null
+    if (!tz) return null
     try { new Intl.DateTimeFormat('en-US', { timeZone: tz }) } catch { return null }
-    return { days, from, to, tz }
+    if (Array.isArray(h.open)) {
+      const t0 = now() - 24 * 3600_000, t1 = now() + 400 * 24 * 3600_000
+      const spans = h.open.slice(0, 500)
+        .map((s) => (Array.isArray(s) ? [Math.floor(Number(s[0]) / 60000) * 60000, Math.floor(Number(s[1]) / 60000) * 60000] : [NaN, NaN]))
+        .filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && a < b && b > t0 && a < t1).sort((x, y) => x[0] - y[0])
+      const open = []
+      for (const s of spans) { const last = open[open.length - 1]; if (last && s[0] <= last[1]) last[1] = Math.max(last[1], s[1]); else open.push(s) }
+      return open.length ? { open, tz } : null
+    }
+    let week
+    if (Array.isArray(h.week)) {
+      week = Array.from({ length: 7 }, (_, d) => mergeSpans((Array.isArray(h.week[d]) ? h.week[d] : []).slice(0, 48)))
+    } else {
+      const days = (Array.isArray(h.days) ? h.days : []).map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+      week = Array.from({ length: 7 }, (_, d) => (days.includes(d) ? mergeSpans([[h.from, h.to]]) : []))
+    }
+    if (!week.some((s) => s.length)) return null
+    const all = week.flat()
+    return { week, tz, days: week.map((s, d) => (s.length ? d : -1)).filter((d) => d >= 0), from: Math.min(...all.map((s) => s[0])), to: Math.max(...all.map((s) => s[1])) }
+  }
+  /** Whole minutes within the day, starts before ends, overlaps joined. */
+  function mergeSpans(list) {
+    const ok = list.map((s) => (Array.isArray(s) ? [Math.round(Number(s[0])), Math.round(Number(s[1]))] : [NaN, NaN]))
+      .filter(([a, b]) => a >= 0 && b <= 24 * 60 && a < b).sort((x, y) => x[0] - y[0])
+    const out = []
+    for (const s of ok) { const last = out[out.length - 1]; if (last && s[0] <= last[1]) last[1] = Math.max(last[1], s[1]); else out.push([...s]) }
+    return out
   }
   /** Whether a meeting starting at `t` and lasting `minutes` is inside the hours. */
   function withinHours(h, t, minutes) {
+    if (Array.isArray(h.open)) return h.open.some(([a, b]) => t >= a && t + (minutes || 0) * 60000 <= b)
     const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: h.tz, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(t)).map((p) => [p.type, p.value]))
     const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(parts.weekday)
     const start = Number(parts.hour) * 60 + Number(parts.minute)
-    return h.days.includes(day) && start >= h.from && start + (minutes || 0) <= h.to
+    const spans = Array.isArray(h.week) ? h.week[day] || [] : h.days.includes(day) ? [[h.from, h.to]] : []
+    return spans.some(([a, b]) => start >= a && start + (minutes || 0) <= b)
   }
   async function ownMeeting(token, code) {
     const { s, org } = await organiser(token)
@@ -305,12 +360,12 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
      *  organiser's side is confirmed by proposing it), or the length alone
      *  for the guest to pick a time, within the organiser's hours if given.
      *  Either way the guest has to answer again. */
-    async schedule({ token, code, at, minutes, mode, title, by, hours }) {
+    async schedule({ token, code, at, minutes, mode, title, by, with: guests, hours }) {
       const { id, m } = await ownMeeting(token, code)
       const md = mode === 'pick' ? 'pick' : 'confirm'
       const t = md === 'confirm' ? cleanAt(at) : null
       if (md === 'confirm' && !t) throw new MeetError(400, 'a time')
-      let next = { ...m, slot: { at: t, minutes: cleanMinutes(minutes), mode: md, org: md === 'confirm', guest: false, title: clean(title, 60), by: clean(by, 40), hours: md === 'pick' ? cleanHours(hours) : null }, expiresAt: now() + IDLE_MS }
+      let next = { ...m, slot: { at: t, minutes: cleanMinutes(minutes), mode: md, org: md === 'confirm', guest: false, title: clean(title, 60), by: clean(by, 40), with: clean(guests, 120), hours: md === 'pick' ? cleanHours(hours) : null }, expiresAt: now() + IDLE_MS }
       await store.set('meetings', id, next)
       next = await tell(id, next, 'guest', md === 'pick' ? 'pick' : 'proposed', next.slot.by)
       return { slot: publicSlot(next) }
@@ -320,7 +375,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
      *  which confirms their side and asks the organiser; or without one, which
      *  confirms the organiser's proposal. The first guest to answer is the
      *  invitee from then on. */
-    async respond({ code, guest, at, name }) {
+    async respond({ code, guest, at, name, tz }) {
       const { id, m } = await guestMeeting(code, guest)
       if (!m.slot) throw new MeetError(409, 'no time to answer')
       const t = at == null ? null : cleanAt(at)
@@ -328,11 +383,27 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
       if (!t && !m.slot.at) throw new MeetError(409, 'pick a time')
       if (t && t !== m.slot.at && m.slot.hours && !withinHours(m.slot.hours, t, m.slot.minutes)) throw new MeetError(400, 'outside the hours')
       const gname = clean(name, 40) || m.guestName || ''
-      const slot = t && t !== m.slot.at ? { ...m.slot, at: t, guest: true, org: false } : { ...m.slot, guest: true }
+      // The guest's own zone rides along, so the organiser can be told what the
+      // time is on the guest's clock too.
+      const gtz = cleanTz(tz) || m.slot.gtz || ''
+      const slot = t && t !== m.slot.at ? { ...m.slot, at: t, guest: true, org: false, gtz } : { ...m.slot, guest: true, gtz }
       let next = { ...m, slot, guestKey: m.guestKey || sha(guest), guestName: gname }
       await store.set('meetings', id, next)
       next = await tell(id, next, 'organiser', slot.org ? 'agreed' : 'picked', gname)
       return { slot: publicSlot(next) }
+    },
+
+    /** The organiser takes the time back: no slot, so nobody's confirmation of
+     *  it stands any more (it used to, after the organiser cleared the time on
+     *  their page). A guest who had answered is told. */
+    async unschedule({ token, code }) {
+      const { id, m } = await ownMeeting(token, code)
+      if (!m.slot) return { slot: null }
+      const answered = !!m.slot.guest
+      let next = { ...m, slot: null }
+      await store.set('meetings', id, next)
+      if (answered) next = await tell(id, next, 'guest', 'cleared', m.slot.by || m.ownerName)
+      return { slot: null }
     },
 
     /** The organiser accepts the time the guest picked. */
@@ -347,10 +418,11 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
 
     /** A device that wants to be told: the organiser's (with their session) or
      *  the invitee's (with their secret, which a first subscribe claims). */
-    async subscribe({ token, code, guest, sub, locale }) {
+    async subscribe({ token, code, guest, sub, locale, tz }) {
       const clean1 = cleanSub(sub)
       if (!clean1) throw new MeetError(400, 'subscription')
-      const entry = { sub: clean1, locale: locale === 'ar' ? 'ar' : 'en' }
+      const zone = cleanTz(tz)
+      const entry = { sub: clean1, locale: locale === 'ar' ? 'ar' : 'en', ...(zone ? { tz: zone } : {}) }
       let id, m, key
       if (token) { ({ id, m } = await ownMeeting(token, code)); key = 'orgSubs' }
       else { ({ id, m } = await guestMeeting(code, guest)); key = 'guestSubs'; if (!m.guestKey) m = { ...m, guestKey: sha(guest) } }
@@ -396,7 +468,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
         const bg = await live('meetBackgrounds', m.id)
         meetings.push({
           code: m.id, createdAt: m.createdAt || null, expiresAt: m.expiresAt,
-          title: m.slot?.title || '', by: m.slot?.by || '', at: m.slot?.at || null, minutes: m.slot?.minutes || 0, mode: m.slot?.mode || null,
+          title: m.slot?.title || '', by: m.slot?.by || '', with: m.slot?.with || '', at: m.slot?.at || null, minutes: m.slot?.minutes || 0, mode: m.slot?.mode || null,
           guestName: m.guestName || '', guestAnswered: !!m.guestKey,
           organiserDevices: (m.orgSubs || []).length, guestDevices: (m.guestSubs || []).length,
           background: !!bg,
@@ -442,4 +514,4 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
 }
 
 /** The routes, so the function and the tests dispatch identically. */
-export const MEET_ACTIONS = ['registerOptions', 'register', 'loginOptions', 'login', 'create', 'info', 'claim', 'schedule', 'respond', 'confirm', 'subscribe', 'setBackground', 'background', 'myData', 'deleteMeeting', 'deleteAccount']
+export const MEET_ACTIONS = ['registerOptions', 'register', 'loginOptions', 'login', 'create', 'info', 'claim', 'schedule', 'respond', 'confirm', 'unschedule', 'subscribe', 'setBackground', 'background', 'myData', 'deleteMeeting', 'deleteAccount']

@@ -1459,6 +1459,12 @@ repeats, a location and an organizer, none of which a list of dated facts has,
 and bending one function into both would give every caller the other's
 parameters.
 
+**`buildIcs` takes an optional `uid` and `sequence`** (Sawi Kalam's Add to
+calendar): a meeting's file carries the meeting's own id, and a sequence that
+only grows (minutes since 1970), so adding it again after its time moved
+updates the event instead of leaving the old one too. Without them it is a
+random id and 0, as before.
+
 ## A capability with one caller (`evals/libreach.mjs`)
 
 `src/lib/` is where this site keeps what more than one tool needs, so **a module
@@ -6215,6 +6221,15 @@ separate message would wipe the selection). A page is centred across and starts
 at the top; a sheet starts at the top and the start; a slide is centred.
 `e2e/office-common-view.spec.ts` drives two screen sizes through all three.
 
+**Measured in document pixels, not screen pixels** (Word passes `scale={zoom}`;
+a user's report, November 2026). A phone shows a page at fit-to-width, 45% or
+so: it sees the page's whole width and far more of its height than its 390
+pixels say, yet the desktop dimmed everything outside a phone-sized strip. Each
+side now reports its area divided by its own zoom, and draws the common
+rectangle at its own zoom. Excel and PowerPoint keep scale 1 (the sheet is not
+zoomed; a slide is fitted whole on every screen). What is still not shared is
+WHERE each person has scrolled: the rectangle is anchored at the top.
+
 ### The mesh dropped one join in twelve
 
 `lib/p2p/mesh.ts` is the Calls engine with media and lobbies removed: a data-only
@@ -7285,11 +7300,31 @@ from the URL) to make that a config flip, not a rewrite. Trend home toward a
     the room (coturn logs usernames; the code is the link), shared per room per
     hour so coturn's `user-quota` bounds a room. `ice` never creates a room.
   - **`rtc.ts` waits for those servers before the first knock** (5 s bound, then
-    STUN alone), watches the SELECTED pair every 2 s, and treats one relayed leg
-    as a relayed call: video stops going out, the camera is released (not left
-    lit sending nothing) and cannot be turned on, screen share is refused. The
-    relay is capped per session in coturn (`max-bps`) for voice; the client half
-    makes that graceful rather than a frozen picture.
+    STUN alone), watches each peer's SELECTED pair every 2 s, and decides PER
+    LEG: a relayed leg (`Peer.voiceOnly`) gets voice only, while video keeps
+    going directly to everybody else (asked November 2026: one relayed guest
+    had turned the whole call voice only). Only when EVERY leg is relayed is
+    the camera released (not left lit sending nothing) and share refused
+    (`allRelayed`). The bar names who is voice only. The relay is capped per
+    session in coturn (`max-bps`) for voice; the client half makes that
+    graceful rather than a frozen picture. TURN is no scaling tool: a mesh
+    past 3–4 people is limited by each sender's upload, which only an SFU
+    (a media server, a separate server decision for SK's PLAN) fixes.
+  - **The relay is the last resort, and is only believed once it holds**
+    (a user asked, November 2026, whether it is mandatory: their camera went
+    off in a call that should not have needed it). Nothing forces it: STUN and
+    TURN sit in one `RTCPeerConnection` with no `iceTransportPolicy`, so ICE
+    ranks relay pairs lowest and uses one only when no direct pair works; the
+    5 s bound is only for fetching credentials and the 25 s deadline only
+    reports. What did misfire was our READING of the path: one 2 s sample
+    showing a relay pair (selected for a moment while ICE settles) released
+    the camera for good, and Safari, which reports no selected pair, was read
+    from the FIRST nominated, succeeded pair, which can be a relay pair ICE
+    has already moved off. Now a relay reading must hold 8 s
+    (`__CALL_RELAY_HOLD`) before that leg counts as relayed, and the Safari
+    fallback takes the highest-priority nominated pair. No TURN runs in specs:
+    `__CALL_RELAY_NAMES` makes the named peers' legs read as relayed, and the
+    three-person spec checks video still reaches the direct one.
   - **A connection that does not come up is reported, never dropped quietly:**
     our own 25 s deadline (browsers wait ~30 s, Safari longer), then
     `onPeerFail` with a `ConnectFailure` — candidate TYPES each side gathered,
@@ -7302,6 +7337,27 @@ from the URL) to make that a config flip, not a rewrite. Trend home toward a
     logged to Cloud Logging (`message: call-connect`, room hashed, whitelisted
     fields only — never an address), as is every successful connection's path,
     so a failed call can be explained afterwards from the logs.
+  - **A connection that was up and broke is rebuilt, not dropped** (a user's
+    report, November 2026: two phones on stable networks, `blocked · failed
+    after 395s`, the guest vanished and the host read a red "Couldn't connect
+    to Kamran"; a reload came straight back, twice). `rtc.ts` now treats
+    `failed` on a pair that had been `connected` (or `disconnected` for longer
+    than 5 s) as a break: it posts `reset` to the other side, THEN closes the
+    old `RTCPeerConnection` and builds a new one for the same peer id (the
+    relay orders by arrival, so `reset` is read before the new offer). The
+    other side rebuilds on `reset` too, unless it rebuilt for the same break
+    within 8 s (both sides often notice). No `leave`/`join`: the person stays
+    in the roster, their tile keeps its place with a spinner
+    (`call-tile-reconnecting`), the liveness sweep does not drop them while
+    rebuilding, and the boards and pins are re-sent once back. A rebuild that
+    does not come up within the 25 s connect deadline is tried again, for two
+    minutes from the break (`__CALL_RECONNECT_FOR` in specs); only then is the
+    peer dropped, as "left", never the red panel (`ConnectFailure.wasUp`).
+    Success is logged as `diag kind:'reconnected'`. An old client ignores
+    `reset` (unknown types are dropped), so mixed versions degrade to before.
+  - **The whiteboard is sized by a ResizeObserver**, not only window `resize`:
+    a banner appearing above it shrank the canvas element without resizing its
+    pixels, and the drawing showed stretched (same report).
   - **Two relayed phones meet relay-to-relay, at the TURN box's own address.**
     coturn denied that address (to keep the relay off the box's other
     services), so with both sides relayed every call failed at once with
@@ -7340,6 +7396,21 @@ from the URL) to make that a config flip, not a rewrite. Trend home toward a
     The organiser's hang-up asks "End the meeting for everyone?" when anyone
     else is in the call or waiting; alone, it just ends (nobody to end it for,
     and Sawi Kalam's deploy-reload spec hangs up alone).
+  - **The lobby floats over the top of the whole call** (`call-lobby-float`,
+    November 2026, a user's report with a phone screenshot): on a phone the
+    knock sat inside the participants dock, a third of the way down, and with
+    the dock closed it moved to a bar of its own. Now there is one place,
+    whatever the dock shows: the same `LobbyList` (Let in per person, a guest
+    who gave up struck through with the time), floating at the top edge over
+    everything, with ✕ once nobody is still waiting. The dock no longer lists
+    the lobby, and the `call-knock-*` bars are gone.
+  - **On a phone, each dock panel is an icon in the bottom bar** beside the
+    mic: participants, chat, reactions (`call-participants-open`,
+    `call-chat-open`, `call-react-open`, with the unseen badges), pressing the
+    open one puts the dock away. The dock's title is no longer a dropdown, and
+    the put-away dock no longer leaves a bar above the toolbar (it was a second
+    people icon a tap from the first). The top bar's invite is a `ShareIcon`,
+    not a third person-with-a-plus.
   - **Call controls:** camera, mic, then reactions (an outline `SmileIcon`, not
     the 🙂 emoji, so it matches the other controls); settings and End call stand
     apart (after a divider on desktop, the far end of the mobile bar), so a tap
@@ -7391,6 +7462,12 @@ from the URL) to make that a config flip, not a rewrite. Trend home toward a
   sends it with the line and link when the organiser asks a guest to agree a
   time, so the message shows what is asked before anybody opens the link (a
   static link preview cannot know the meeting).
+  A link may say who the meeting is with (`with=Ahmed, Layla`, `MeetingDetails.with`,
+  passed to `makeInvite` as `guests`): with no title of its own the meeting is then
+  named "Sara’s meeting with Ahmed and Layla" / «اجتماع سارة مع أحمد وليلى»
+  (`meetingName`'s fourth argument, joined by `Intl.ListFormat`), on the question's
+  picture and caption and the screen before the call. The invitation's "Join …"
+  title (`meetingTitle`) is left as it was: it is read by those very guests.
   **Knock visibility (#217):** the ONLY admit control used to live inside the
   participants dock, so a host on the chat tab (or with the dock closed) got a chime
   and nothing else. A knock now also badges the dock + toasts (`notify('p', …)`) and
@@ -7609,12 +7686,33 @@ from the URL) to make that a config flip, not a rewrite. Trend home toward a
   capture it; `meet.js` sends through `web-push` with the shared VAPID keys).
   The first guest to answer is the invitee, held by a browser secret stored as
   a hash, so anybody else with the link reads the status and cannot answer.
-  A pick can carry the organiser's `hours` (weekdays, 0 = Sunday, and a span
-  of the day in minutes, on their wall clock in their IANA zone); `respond`
+  A pick can carry the organiser's `hours`: a `week` (seven lists, Sunday
+  first, of the spans of each day that are open, in minutes, on their wall
+  clock in their IANA zone; joined where they overlap). The older shape, one
+  span on a set of weekdays (`days`, `from`, `to`), is still accepted and read
+  as that week, and is written back alongside a week (open days, earliest
+  start, latest end) so an older page reading a slot finds what it knows.
+  **Or `open`: hours on particular dates, as instants** (`[[startMs, endMs]]`,
+  joined where they touch, the coming year only, 500 at most). The owner did
+  not want a repeating week ("if you started opening up slots, anything else is
+  not available"), so once anything is opened only that is; Sawi Kalam sends
+  the working week only while nothing is.
+  `respond`
   refuses a picked time outside them (`withinHours`, through `Intl`, so
   daylight saving is the zone's own). `info` returns the slot and `you` (invitee / other / none); a dead
   subscription (404/410) is dropped. The server is the truth; links carry
-  `ok=o|g|og` only to mirror it. Calls' `splashExtra` host field is where the
+  `ok=o|g|og` only to mirror it. **A push names the time with its weekday, on the
+  receiving device's clock** ("Wednesday 2 December at 14:00. Open the meeting
+  to confirm it."): "Kamran picked a time" alone sent the organiser to the page
+  to learn which day (a user's report, November 2026). `subscribe` keeps the
+  device's IANA zone (`tz`, checked with `Intl`), falling back to the hours'
+  zone, then UTC. `respond` keeps the guest's zone as `slot.gtz` and `info`
+  returns it, so the organiser's page can give the time on the guest's clock.
+  **`unschedule` takes a slot back** (the organiser cleared or moved the time
+  on their page, which used to change only their own address, so the guest's
+  confirmation of the old time stood). The slot goes; a guest who had answered
+  is pushed "withdrew the time". A guest may answer again at any point (the
+  server always allowed it; Sawi Kalam's panel now offers it). Calls' `splashExtra` host field is where the
   embedder draws its panel on the pre-call screen; its `holdJoin(true)` keeps
   a guest's "Ask to join" back while that panel asks them something first.
   **The screens before and after a call take their colours from `--sp-*`**

@@ -19,7 +19,7 @@ import {
 } from './helpers'
 import {
   StreamVideo, LobbyList, IconBtn, Menu, MenuItem, dropTrigger, AudioSinks,
-  DeviceGroup, useSpeaking, useSpeakingSet, DebugPanel, ParticipantTile, DeclineComposer, DockResizer, ConnFailPanel,
+  DeviceGroup, useSpeaking, useSpeakingSet, useLingering, DebugPanel, ParticipantTile, DeclineComposer, DockResizer, ConnFailPanel,
 } from './parts'
 import { LockdownHelp } from './LockdownHelp'
 import { CallLinkPanel, IncomingCallNote } from './CallLinkPanel'
@@ -138,7 +138,12 @@ export default function CallsTool() {
   const [hostLink, setHostLink] = useState<'none' | 'connecting' | 'connected'>('none')
   const [connFail, setConnFail] = useState<{ title: string; f: ConnectFailure } | null>(null)
   const [connectingIds, setConnectingIds] = useState<Set<string>>(new Set())
-  const [relayed, setRelayed] = useState(false)
+  // In-call peers whose connection broke and is being rebuilt (rtc.ts reconnect):
+  // they keep their tile, with a spinner over it, instead of vanishing.
+  const [reconnectingIds, setReconnectingIds] = useState<Set<string>>(new Set())
+  const reconnectingRef = useRef(reconnectingIds); reconnectingRef.current = reconnectingIds
+  // Peers reached only through our relay (voice only to them), and whether that is everybody.
+  const [relayed, setRelayed] = useState<{ ids: string[]; all: boolean }>({ ids: [], all: false })
   const [declineTarget, setDeclineTarget] = useState<{ room: string; mode: 'screen' | 'banner' } | null>(null)
   const addWindowRef = useRef(0) // admit knockers until this time (owner chose "Add to call")
 
@@ -239,7 +244,6 @@ export default function CallsTool() {
   useEffect(() => { try { localStorage.setItem('bis-call-dock-w', String(dockW)) } catch { /* */ } }, [dockW])
   const dockDrag = useRef<{ startY: number; startH: number; max: number } | null>(null)
   const [maximized, setMaximized] = useState(false) // dock filling the whole mobile view
-  const lastPanel = useRef<'p' | 'c' | 'r'>('p') // reopen this mode from the put-away dock bar
   // Explain-first notifications: show an in-call banner rationale, and only call the
   // browser's requestPermission() when the user clicks Enable (never auto-prompt).
   const [notifyBar, setNotifyBar] = useState(() => {
@@ -344,7 +348,8 @@ export default function CallsTool() {
       const now = Date.now()
       setRoster((r) => {
         let changed = false; const m = new Map(r)
-        for (const id of [...m.keys()]) if ((seen.current.get(id) || 0) < now - GONE_MS) {
+        // Not while their connection is being rebuilt: no heartbeat can arrive then.
+        for (const id of [...m.keys()]) if ((seen.current.get(id) || 0) < now - GONE_MS && !reconnectingRef.current.has(id)) {
           const info = m.get(id)
           // A guest who went quiet while still waiting → keep them listed, marked "left".
           if (info && info.role === 'guest' && !info.inCall) setLeftWaiters((l) => l.some((w) => w.id === id) ? l : [...l, { id, name: info.name, at: now }])
@@ -414,7 +419,6 @@ export default function CallsTool() {
   rosterRef.current = roster
   chatRef.current = chat
   pinsRef.current = pins
-  if (dockMode) lastPanel.current = dockMode
   const phaseRef = useRef(phase); phaseRef.current = phase
   // "Checking again" spinner: shown once half the current relay-poll delay has
   // elapsed (only while waiting/hosting — not needed in a live call).
@@ -463,11 +467,7 @@ export default function CallsTool() {
   const prevInCall = useRef(0)
   useEffect(() => {
     const n = inCallPeers.length
-    if (!isGuest && n > prevInCall.current) {
-      const boards = [...objects.current.entries()].filter(([, o]) => o.length) as [string, WbObj[]][]
-      if (boards.length) rtc.current?.broadcast({ t: 'wb-sync', boards })
-      for (const [b, bg] of bgs.current) sendBg(b, bg.id, bg.url)
-    }
+    if (!isGuest && n > prevInCall.current) resyncBoards()
     // Re-share existing pins to a fresh joiner (#235) — positions re-broadcast
     // continuously on their own, but a pin is one-shot, so a late arrival would miss
     // it. Everyone resends; receivers dedupe by id. Guarded to growth events only.
@@ -476,6 +476,12 @@ export default function CallsTool() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inCallPeers.length, isGuest])
 
+  function resyncBoards() {
+    const boards = [...objects.current.entries()].filter(([, o]) => o.length) as [string, WbObj[]][]
+    if (boards.length) rtc.current?.broadcast({ t: 'wb-sync', boards })
+    for (const [b, bg] of bgs.current) sendBg(b, bg.id, bg.url)
+  }
+  function resyncShared() { resyncBoards(); for (const p of pinsRef.current) rtc.current?.broadcast({ t: 'pin', ...p }) }
   function onData(id: string, m: DataMsg) {
     if (m.t === 'chat') { setTypingBy((r) => { if (!r.has(id)) return r; const n = new Map(r); n.delete(id); return n }); setChat((c) => [...c, { id: m.id, from: id, name: m.name, text: m.text, doc: liveDoc(m.doc) }]); notify('c', `${m.name}: ${m.text}`) }
     else if (m.t === 'react') addFloat(m.emoji, m.name)
@@ -568,6 +574,7 @@ export default function CallsTool() {
         }
         setPeers((p) => { const n = new Map(p); n.delete(pid); return n }); setRoster((n) => { const m = new Map(n); m.delete(pid); return m }); setGeos((g) => { const n = new Map(g); n.delete(pid); return n })
         setConnectingIds((c) => { if (!c.has(pid)) return c; const n = new Set(c); n.delete(pid); return n })
+        setReconnectingIds((c) => { if (!c.has(pid)) return c; const n = new Set(c); n.delete(pid); return n })
         if (phaseRef.current === 'waiting' && !rtc.current?.inCall) setHostLink('none')
       },
       onData, onFileChunk,
@@ -576,7 +583,15 @@ export default function CallsTool() {
         // host link, and the waiting screen says which step that link is on.
         const guestWaiting = phaseRef.current === 'waiting' && !rtc.current?.inCall
         setConnectingIds((c) => { const n = new Set(c); if (state === 'connecting') n.add(id); else n.delete(id); return n })
-        if (state === 'connected') { connectedOnce.current = true; if (guestWaiting) setHostLink('connected') }
+        const wasReconnecting = reconnectingRef.current.has(id)
+        setReconnectingIds((c) => { if ((state === 'reconnecting') === c.has(id)) return c; const n = new Set(c); if (state === 'reconnecting') n.add(id); else n.delete(id); return n })
+        if (state === 'reconnecting') { seen.current.set(id, Date.now()); if (guestWaiting) setHostLink('connecting') }
+        else if (state === 'connected') {
+          connectedOnce.current = true; if (guestWaiting) setHostLink('connected')
+          // Back after a break: whatever was drawn or pinned meanwhile never reached
+          // them. Receivers merge by id, so resending everything is harmless.
+          if (wasReconnecting) window.setTimeout(() => resyncShared(), 800)
+        }
         else if (state === 'connecting') { if (guestWaiting) setHostLink('connecting') }
         else if (state === 'failed') {
           // If they publish a call-me link, offer to ring them back in rather than
@@ -590,17 +605,25 @@ export default function CallsTool() {
       // failed was left reading "waiting for the host to let you in" for ever.
       onPeerFail: (id, f) => {
         const info = rosterRef.current.get(id)
+        // Somebody who was in the call and dropped out after every rebuild failed
+        // has simply left, as far as we can tell: they are told so (onLeave) and
+        // come back by reopening the link. A red error here helps nobody.
+        if (f.wasUp && rtc.current?.inCall) return
         if (phaseRef.current === 'waiting' && !rtc.current?.inCall) { setHostLink('none'); setConnFail({ title: s.failTitle, f }); return }
         if (info?.link && rtc.current?.inCall) return // the lost-peer banner offers to ring them back
         setConnFail({ title: info?.name ? `${s.connectFail} ${info.name}` : s.failGuestTitle, f })
       },
-      onPath: (p) => {
-        setRelayed(p === 'relay')
-        if (p === 'relay') {
-          // The engine has already released the camera and stopped any share.
-          setCam(false); setSharing(false); setScreenStream(null)
-          setToast(s.relayOn); window.clearTimeout(toastT.current); toastT.current = window.setTimeout(() => setToast(''), 8000)
-        }
+      onRelayed: (ids) => {
+        const all = !!rtc.current?.allRelayed
+        setRelayed((was) => {
+          if (all && !was.all) {
+            // Every leg is relayed: the engine has already released the camera
+            // and stopped any share, as there is nobody left to send video to.
+            setCam(false); setSharing(false); setScreenStream(null)
+            setToast(s.relayOn); window.clearTimeout(toastT.current); toastT.current = window.setTimeout(() => setToast(''), 8000)
+          }
+          return { ids, all }
+        })
       },
       onPeerInfo: (id, info) => {
         seen.current.set(id, Date.now())
@@ -649,6 +672,7 @@ export default function CallsTool() {
       if (details.minutes) q.set('dur', String(details.minutes))
       if (details.title) q.set('title', details.title)
       if (details.by) q.set('by', details.by)
+      if (details.with) q.set('with', details.with)
     }
     if (debug) q.set('debug', '1')
     return `${localePath(locale, callsHost().base)}/join?${q.toString().replace(/%3A/g, ':')}`
@@ -957,7 +981,10 @@ export default function CallsTool() {
   // Typing is said again at most every 2.5 s, and forgotten 4 s after the last.
   function sayTyping(v: string) {
     if (!v.trim() || Date.now() - typingSent.current < 2500) return
-    typingSent.current = Date.now(); rtc.current?.broadcast({ t: 'typing', name: name || s.you })
+    // Only a word that reached somebody starts the wait: typing straight after
+    // being let in, before the channel or the roster is ready, would otherwise
+    // be lost and not said again for 2.5 s (a typing pill that never showed, on CI).
+    if (rtc.current?.broadcast({ t: 'typing', name: name || s.you })) typingSent.current = Date.now()
   }
   useEffect(() => {
     if (!typingBy.size) return
@@ -976,7 +1003,7 @@ export default function CallsTool() {
     </div>
   )
 
-  function resetLive() { stopLocationWatch(); setPeers(new Map()); setLocal(null); setChat([]); setRoster(new Map()); setGraceEndsAt(null); setFiles([]); setSelected(''); setView('board'); setSharing(false); setScreenStream(null); setShareOpen(false); setGeos(new Map()); setPins([]); setMyGeo(null); setSharingLoc(false); knownInCall.current.clear(); sizes.current.clear(); objects.current.clear(); myStack.current.clear(); setLeftWaiters([]); setLeftSeen(new Set()); knockSeen.current.clear(); setConnFail(null); setHostLink('none'); setConnectingIds(new Set()); setRelayed(false) }
+  function resetLive() { stopLocationWatch(); setPeers(new Map()); setLocal(null); setChat([]); setRoster(new Map()); setGraceEndsAt(null); setFiles([]); setSelected(''); setView('board'); setSharing(false); setScreenStream(null); setShareOpen(false); setGeos(new Map()); setPins([]); setMyGeo(null); setSharingLoc(false); knownInCall.current.clear(); sizes.current.clear(); objects.current.clear(); myStack.current.clear(); setLeftWaiters([]); setLeftSeen(new Set()); knockSeen.current.clear(); setConnFail(null); setHostLink('none'); setConnectingIds(new Set()); setRelayed({ ids: [], all: false }) }
   // `confirmed`: the host has agreed to end it for everyone. With nobody else
   // there (in the call or waiting) there is nobody to end it for, so no question.
   function hangup(confirmed = false) {
@@ -1060,12 +1087,13 @@ export default function CallsTool() {
   // because the video grid lives in the dock, which may be closed or on the chat tab.
   const speakingIds = useSpeakingSet([...peers])
   const speakingNames = inCallPeers.filter(([id]) => speakingIds.has(id)).map(([, i]) => i.name || '•')
+  const speakingPill = useLingering(speakingNames, 2500)
   async function toggleCam() {
     const v = !cam
     if (v && govRef.current.paused) govOverride.current = true // asked for video anyway
     if (!v) autoOff.current = false // their choice now, not ours to undo
     setCam(v); const ok = await rtc.current?.toggleCam(v)
-    if (v && ok === false) { setCam(false); if (rtc.current?.path === 'relay') screenToast(s.camRelay) }
+    if (v && ok === false) { setCam(false); if (rtc.current?.allRelayed) screenToast(s.camRelay) }
   }
   useEffect(() => {
     if (phase !== 'live') return
@@ -1199,12 +1227,6 @@ export default function CallsTool() {
   const seenPanel = (m: 'p' | 'c' | 'r') => { if (m === 'p') setUnseen((u) => ({ ...u, p: 0 })); else if (m === 'c') setUnseen((u) => ({ ...u, c: 0 })) }
   // Open a dock mode (participants / chat / reactions), or close it if it's already showing.
   function toggleMode(m: 'p' | 'c' | 'r') { setDockMode((cur) => (cur === m ? null : m)); seenPanel(m) }
-  function pickPanel(m: 'p' | 'c' | 'r') { setDockMode(m); seenPanel(m) }
-  // Footer dock icon: close the dock if open, else reopen the last mode.
-  function toggleDock() {
-    if (dockMode) { setDockMode(null); setMaximized(false) }
-    else { setDockMode(lastPanel.current); seenPanel(lastPanel.current) }
-  }
   // Keyboard shortcuts (live only): M mute · W whiteboard · S screen · F file · C chat · P/A participants.
   const kbd = useRef<{ live: boolean; act: Record<string, () => void> }>({ live: false, act: {} })
   kbd.current = { live: phase === 'live', act: {
@@ -1462,8 +1484,14 @@ export default function CallsTool() {
   useEffect(() => {
     if (phase !== 'live') return
     const fit = () => { const c = wbRef.current; if (!c) return; if (c.width !== c.clientWidth || c.height !== c.clientHeight) { c.width = c.clientWidth; c.height = c.clientHeight }; const a = c.clientWidth / (c.clientHeight || 1); setSelfAspect(a); rtc.current?.setAspect(a); redraw() }
+    // Observed, not just on window resize: a banner appearing above the board
+    // shrinks it without resizing the window, and the drawing was then stretched
+    // into the smaller box at the old pixel size.
     const t = window.setTimeout(fit, 30); window.addEventListener('resize', fit)
-    return () => { window.clearTimeout(t); window.removeEventListener('resize', fit) }
+    const c = wbRef.current
+    const ro = c && typeof ResizeObserver === 'function' ? new ResizeObserver(() => fit()) : null
+    if (c) ro?.observe(c)
+    return () => { window.clearTimeout(t); window.removeEventListener('resize', fit); ro?.disconnect() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, view, selected, sharing, roster, dockMode, files.length])
 
@@ -1471,9 +1499,12 @@ export default function CallsTool() {
   // Auto-grow the text box to fit its wrapped content (on text/width/size change).
   useEffect(() => { const el = textInputRef.current; if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px` } }, [draft?.text, draft?.w, draft?.size])
   // Focus the text box a tick after it opens (autoFocus gets blurred by the click
-  // that placed it, since the canvas isn't focusable). Ignore that first blur.
+  // that placed it, since the canvas isn't focusable). Ignore that first blur —
+  // for every box, including one that replaces another: the tap that reopens
+  // placed text blurs the box before it, and must not commit the reopened one.
   useEffect(() => {
-    if (!draft) { textReady.current = false; return }
+    textReady.current = false
+    if (!draft) return
     const t = window.setTimeout(() => { textReady.current = true; textInputRef.current?.focus() }, 60)
     return () => window.clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1659,7 +1690,7 @@ export default function CallsTool() {
         <div className="w-full max-w-[22rem] flex flex-col items-center gap-5">
           {phoneLogo}
           {splash && !checking && !(incomingLink && !answered) && (
-            <h1 className="m-0 text-center text-[1.6rem] leading-tight text-[color:var(--sp-fg)] [overflow-wrap:anywhere]" data-testid="call-meeting-title">{meetingName(locale === 'ar', details.by, details.title)}</h1>
+            <h1 className="m-0 text-center text-[1.6rem] leading-tight text-[color:var(--sp-fg)] [overflow-wrap:anywhere]" data-testid="call-meeting-title">{meetingName(locale === 'ar', details.by, details.title, details.with)}</h1>
           )}
           {(startsAt || (splash && details.minutes)) && !checking && !(incomingLink && !answered) && (
             <p className="text-center text-[0.95rem] text-[color:color-mix(in_srgb,var(--sp-fg)_90%,transparent)]" data-testid="call-starts-at">
@@ -1868,7 +1899,11 @@ export default function CallsTool() {
     <Menu testid={up ? 'call-devices-m' : 'call-devices'} align="end" up={up} triggerClass="grid place-items-center h-9 min-w-9 px-2 rounded-md border-0 bg-transparent text-ink-soft hover:bg-[color-mix(in_srgb,var(--ink)_8%,transparent)] hover:text-ink cursor-pointer [&_svg]:w-[18px] [&_svg]:h-[18px]" trigger={<CogIcon />}>
       <div className="min-w-[13rem] max-w-[80vw]">
         <DeviceGroup label={s.camera} items={cams} value={camId} onPick={(id) => { setCamId(id); rtc.current?.switchCamera(id) }} />
-        <DeviceGroup label={s.microphone} items={mics} value={micId} onPick={(id) => { setMicId(id); rtc.current?.switchMic(id) }} />
+        {/* Phones (Android Chrome, iOS Safari) list no outputs at all: the headset,
+                speakerphone and Bluetooth routes come as inputs, and picking one moves
+                the sound there too. So with no outputs listed, say so on the inputs. */}
+            <DeviceGroup testid="call-devices-mic" label={spks.length ? s.microphone : s.micSpeaker} note={spks.length ? undefined : s.micSpeakerNote}
+              items={mics} value={micId} onPick={(id) => { setMicId(id); rtc.current?.switchMic(id) }} />
         {spks.length > 0 && <DeviceGroup label={s.speaker} items={spks} value={spkId} onPick={setSpkId} />}
       </div>
     </Menu>
@@ -1894,8 +1929,8 @@ export default function CallsTool() {
     dockDrag.current = null
     try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId) } catch { /* */ }
   }
-  // Mobile-only dock header: drag to resize; a title DROPDOWN switches
-  // participants/chat; buttons to maximise and to close. The whole bar is the drag
+  // Mobile-only dock header: drag to resize; the title says which panel it is
+  // (the bottom bar's icons switch it); buttons to maximise and to close. The whole bar is the drag
   // handle — interactive children stopPropagation their pointerdown so a tap on them
   // doesn't start a resize.
   const stopDrag = (e: React.PointerEvent) => e.stopPropagation()
@@ -1903,12 +1938,9 @@ export default function CallsTool() {
     <div className="hidden max-[640px]:flex items-center justify-between shrink-0 relative border-b border-[color:var(--line)] bg-[var(--surface)] ps-1.5 pe-1.5 h-11 touch-none select-none cursor-row-resize"
       data-testid="call-dock-header" onPointerDown={dockDown} onPointerMove={dockMove} onPointerUp={dockUp} onPointerCancel={dockUp}>
       <div onPointerDown={stopDrag}>
-        <Menu align="start" testid="call-dock-title" triggerClass="flex items-center gap-1 h-8 px-2 rounded-md bg-transparent border-0 cursor-pointer text-[0.82rem] font-semibold text-ink-soft hover:bg-[color-mix(in_srgb,var(--ink)_8%,transparent)] [&_svg]:w-[16px] [&_svg]:h-[16px]"
-          trigger={<>{showReactions ? <SmileIcon /> : showChat ? <ChatIcon /> : <UsersIcon />}<span>{showReactions ? s.reactions : showChat ? s.chat : s.participants}</span><ChevronDownIcon className="opacity-60" /></>}>
-          <MenuItem icon={<UsersIcon />} label={`${s.participants} · ${participantCount}`} testid="call-dock-pick-p" onClick={() => pickPanel('p')} active={showParticipants} />
-          <MenuItem icon={<ChatIcon />} label={s.chat} testid="call-dock-pick-c" onClick={() => pickPanel('c')} active={showChat} />
-          <MenuItem icon={<SmileIcon />} label={s.reactions} testid="call-dock-pick-r" onClick={() => pickPanel('r')} active={showReactions} />
-        </Menu>
+        <span data-testid="call-dock-title" className="flex items-center gap-1.5 h-8 px-2 text-[0.82rem] font-semibold text-ink-soft [&_svg]:w-[16px] [&_svg]:h-[16px]">
+          {showReactions ? <SmileIcon /> : showChat ? <ChatIcon /> : <UsersIcon />}<span>{showReactions ? s.reactions : showChat ? s.chat : `${s.participants} · ${participantCount}`}</span>
+        </span>
       </div>
       {/* Grab handle centred across the whole header (not tucked beside the title). */}
       <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col gap-[3px] pointer-events-none" aria-hidden="true"><span className="w-8 h-[2px] rounded-full bg-ink-faint/45" /><span className="w-8 h-[2px] rounded-full bg-ink-faint/45" /></span>
@@ -1961,6 +1993,18 @@ export default function CallsTool() {
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault() }}
       onDragLeave={() => { dragDepth.current = Math.max(0, dragDepth.current - 1); if (dragDepth.current === 0) setDragOver(false) }}
       onDrop={(e) => { e.preventDefault(); dragDepth.current = 0; setDragOver(false); pickFiles(e.dataTransfer.files) }}>
+      {/* Who is waiting to be let in floats over the top of the whole call, the
+          same whatever the dock shows (it used to live inside the participants
+          dock, then also in a bar when the dock was closed, #217). Somebody who
+          gave up stays on it, struck through with the time, until dismissed. */}
+      {!isGuest && (waiting.length > 0 || bannerLeft.length > 0) && !willAutoAdmit() && (
+        <div className="absolute inset-x-0 top-0 z-40 flex justify-center px-2 pt-2 pointer-events-none" data-testid="call-lobby-float">
+          <div className="relative w-full max-w-[30rem] pointer-events-auto shadow-[0_6px_24px_rgba(0,0,0,0.18)] rounded-lg">
+            <LobbyList waiting={waiting} admit={admit} hint="" title={s.lobbyList} admitLabel={s.admit} leftLabel={s.leftLobby} leftAt={s.leftAt} locale={locale} left={bannerLeft} live staleIds={staleIds}
+              dismiss={waiting.length === 0 ? () => setLeftSeen((x) => new Set([...x, ...bannerLeft.map((w) => w.id)])) : undefined} dismissLabel={s.dismiss} />
+          </div>
+        </div>
+      )}
       {shareModal}
       {declineComposerEl}
       {contactReqEl}
@@ -1978,38 +2022,6 @@ export default function CallsTool() {
           </p>
           <button type="button" onClick={() => void videoAnyway()} data-testid="call-video-anyway"
             className="shrink-0 h-8 px-3 rounded-md bg-ink text-sand-100 border border-ink text-[0.8rem] font-semibold cursor-pointer">{s.videoAnyway}</button>
-        </div>
-      )}
-      {/* Somebody who knocked and left before being let in stays on the bar,
-          struck through with the time, until it is dismissed: a host who looked
-          a moment late still sees who it was (a guest who vanished unseen read
-          as a stranger). */}
-      {!isGuest && waiting.length === 0 && bannerLeft.length > 0 && !showParticipants && (
-        <div className="w-full bg-[color-mix(in_srgb,var(--ink)_82%,transparent)] text-sand-100 px-3 py-2 flex items-center gap-3 flex-wrap shrink-0" data-testid="call-knock-left">
-          <span className="shrink-0 opacity-70" aria-hidden="true"><UserPlusIcon className="w-5 h-5" /></span>
-          <div className="min-w-0 flex-1">
-            <p className="text-[0.92rem] font-semibold leading-tight truncate line-through decoration-1" data-testid="call-knock-left-who">{bannerLeft.map((w) => w.name || '•').join(', ')}</p>
-            <p className="text-[0.75rem] text-sand-100/70">{s.leftLobbyLong(bannerLeft[bannerLeft.length - 1].at, locale)}</p>
-          </div>
-          <button type="button" disabled data-testid="call-knock-left-admit" className="h-9 px-3 rounded-md bg-sand-100/25 text-sand-100/60 text-[0.85rem] font-semibold cursor-not-allowed border-0">{s.admit}</button>
-          <button type="button" onClick={() => setLeftSeen((x) => new Set([...x, ...bannerLeft.map((w) => w.id)]))} aria-label={s.dismiss} data-testid="call-knock-left-dismiss"
-            className="h-9 w-9 grid place-items-center rounded-md bg-transparent border-0 text-sand-100/80 hover:text-sand-100 hover:bg-white/10 cursor-pointer text-[1.1rem] leading-none">✕</button>
-        </div>
-      )}
-      {!isGuest && waiting.length > 0 && !showParticipants && !willAutoAdmit() && (
-        <div className="w-full bg-green-700 text-sand-100 px-3 py-2 flex items-center gap-3 flex-wrap shrink-0" data-testid="call-knock-banner">
-          <span className="shrink-0 [animation:bis-bounce-y_1.2s_ease-in-out_infinite]" aria-hidden="true"><UserPlusIcon className="w-5 h-5" /></span>
-          <div className="min-w-0 flex-1">
-            <p className="text-[0.92rem] font-semibold leading-tight truncate" data-testid="call-knock-who">{waiting.map(([, i]) => i.name || '•').join(', ')}</p>
-            <p className="text-[0.75rem] text-sand-100/70">{s.waitingToJoin}</p>
-          </div>
-          {waiting.length === 1 ? (
-            <button onClick={() => admit(waiting[0][0])} data-testid="call-knock-admit"
-              className="h-9 px-3 rounded-md bg-sand-100 text-green-800 text-[0.85rem] font-semibold cursor-pointer hover:bg-white">{s.admit}</button>
-          ) : (
-            <button onClick={() => pickPanel('p')} data-testid="call-knock-open"
-              className="h-9 px-3 rounded-md bg-sand-100 text-green-800 text-[0.85rem] font-semibold cursor-pointer hover:bg-white">{s.participants}</button>
-          )}
         </div>
       )}
       {connFail && (
@@ -2064,7 +2076,7 @@ export default function CallsTool() {
           : <button type="button" onClick={() => setEditingName(true)} title={s.editName} data-testid="call-name-display"
               className="h-9 max-w-[12rem] px-2.5 rounded-md bg-transparent border-0 text-[0.9rem] font-medium text-ink hover:bg-[color-mix(in_srgb,var(--ink)_8%,transparent)] cursor-text text-start flex items-center gap-1">
               <span className="truncate">{name || '—'}</span>{inCallPeers.length > 0 && <span className="text-ink-faint shrink-0">+{inCallPeers.length}</span>}</button>}
-        <IconBtn onClick={invite} title={s.shareInvite} testid="call-invite"><UserPlusIcon /></IconBtn>
+        <IconBtn onClick={invite} title={s.shareInvite} testid="call-invite"><ShareIcon /></IconBtn>
 
         <div className="flex-1" />
 
@@ -2101,11 +2113,13 @@ export default function CallsTool() {
         <input ref={fileRef} type="file" multiple className="hidden" onChange={(e) => { pickFiles(e.target.files); e.target.value = '' }} />
       </header>
       {nameAsk && nameForm('bar')}
-      {/* The lasting record of the relay: the toast announces it, this stays,
-          because video stopping with no reason on screen reads as a broken call. */}
-      {relayed && (
+      {/* The lasting record of the relay: video stopping with no reason on screen
+          reads as a broken call. Only the relayed legs go without video, so the
+          bar names who they are; video still goes directly to everybody else. */}
+      {relayed.ids.length > 0 && (
         <div className="flex items-center gap-2.5 px-3 py-1.5 border-b border-[color:var(--line)] bg-[color-mix(in_srgb,var(--gold-500)_14%,var(--surface))] text-[0.82rem] text-ink leading-snug" data-testid="call-relay-bar">
-          <span className="w-2 h-2 rounded-full bg-[var(--gold-500)] shrink-0" aria-hidden="true" /> {s.relayOn}
+          <span className="w-2 h-2 rounded-full bg-[var(--gold-500)] shrink-0" aria-hidden="true" />
+          {relayed.all ? s.relayOn : `${s.relayWith} ${relayed.ids.map((id) => roster.get(id)?.name || '•').join(locale === 'ar' ? '، ' : ', ')}${s.relayWhy}`}
         </div>
       )}
       {(recording || recFinishing || recBy.size > 0) && (
@@ -2216,12 +2230,12 @@ export default function CallsTool() {
           {/* And who is typing in the chat, so a message on its way is seen
               without opening the chat. Both are small see-through pills over the
               corner of whatever is on the stage, never in the way of it. */}
-          {(speakingNames.length > 0 || typingBy.size > 0) && (
+          {(speakingPill.length > 0 || typingBy.size > 0) && (
             <div className="absolute bottom-3 start-3 z-30 flex flex-col items-start gap-1.5 max-w-[70%] pointer-events-none">
-              {speakingNames.length > 0 && (
+              {speakingPill.length > 0 && (
                 <div className="flex items-center gap-1.5 max-w-full px-3 h-7 rounded-full bg-black/40 backdrop-blur-sm text-white text-[0.78rem]" data-testid="call-speaking">
-                  <MicIcon className="w-3.5 h-3.5 shrink-0 [animation:mic-pulse_0.9s_ease-in-out_infinite]" />
-                  <span className="truncate font-medium">{s.speakingNow(speakingNames)}</span>
+                  <MicIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate font-medium">{s.speakingNow(speakingPill)}</span>
                 </div>
               )}
               {typingBy.size > 0 && (
@@ -2304,9 +2318,10 @@ export default function CallsTool() {
           })()}
 
           {/* whiteboard tools (hidden while the location map owns the stage) */}
+          {/* A tool chosen within 60ms of opening a text box gets no blur commit (textReady), so commit here too. */}
           <div className={`absolute top-2 left-1/2 -translate-x-1/2 z-20 ${view === 'loc' ? 'hidden' : 'flex'} items-center gap-0.5 bg-[var(--surface)] border border-[color:var(--line)] rounded-full shadow-[var(--shadow-md)] px-1.5 py-1`} data-testid="wb-tools">
             {[0.005, 0.011, 0.022].map((w, i) => (
-              <button key={w} type="button" onClick={() => { setTool('pen'); setPenW(w) }} title={`Pen ${['S', 'M', 'L'][i]}`} aria-label={`Pen ${i}`}
+              <button key={w} type="button" onClick={() => { finishDraft(); setTool('pen'); setPenW(w) }} title={`Pen ${['S', 'M', 'L'][i]}`} aria-label={`Pen ${i}`}
                 className={`grid place-items-center w-8 h-8 rounded-full border-0 cursor-pointer shrink-0 ${tool === 'pen' && penW === w ? 'bg-[color-mix(in_srgb,var(--ink)_14%,transparent)]' : 'bg-transparent hover:bg-[color-mix(in_srgb,var(--ink)_7%,transparent)]'}`}>
                 <span className="rounded-full border-2 border-[color:var(--ink)]" style={{ width: `${6 + i * 4}px`, height: `${6 + i * 4}px` }} />
               </button>
@@ -2331,7 +2346,7 @@ export default function CallsTool() {
               <input ref={bgFileRef} type="file" className="hidden" data-testid="wb-bg-input" onChange={(e) => { void pickBoardBg(e.target.files?.[0]); e.target.value = '' }} />
             </>}
             <span className="w-px h-5 bg-[color:var(--line)] mx-0.5 shrink-0" />
-            <button type="button" onClick={() => setTool('eraser')} title="Eraser" aria-label="Eraser" data-testid="wb-eraser"
+            <button type="button" onClick={() => { finishDraft(); setTool('eraser') }} title="Eraser" aria-label="Eraser" data-testid="wb-eraser"
               className={`grid place-items-center w-8 h-8 rounded-full border-0 cursor-pointer shrink-0 [&_svg]:w-[18px] [&_svg]:h-[18px] ${tool === 'eraser' ? 'bg-[color-mix(in_srgb,var(--ink)_14%,transparent)] text-ink' : 'text-ink-soft hover:bg-[color-mix(in_srgb,var(--ink)_7%,transparent)]'}`}><EraserIcon /></button>
             <button type="button" onClick={() => placeText(-0.15, -0.06)} title="Text" aria-label="Text" data-testid="wb-text"
               className={`grid place-items-center w-8 h-8 rounded-full border-0 cursor-pointer shrink-0 font-display font-bold text-[1.05rem] ${tool === 'text' ? 'bg-[color-mix(in_srgb,var(--ink)_14%,transparent)] text-ink' : 'text-ink-soft hover:bg-[color-mix(in_srgb,var(--ink)_7%,transparent)]'}`}>T</button>
@@ -2347,20 +2362,12 @@ export default function CallsTool() {
           <aside style={dockStyle} className={`relative w-full sm:w-[var(--dock-w)] shrink-0 border-s border-[color:var(--line)] bg-[var(--surface)] overflow-y-auto overflow-x-hidden flex flex-col max-[640px]:w-full max-[640px]:border-s-0 max-[640px]:border-t ${maximized ? 'max-[640px]:flex-1' : 'max-[640px]:[height:var(--dock-h,46vh)]'}`} data-testid="call-participants-panel">
             <DockResizer width={dockW} onWidth={setDockW} />
             {dockHeader}
-            {/* Knocks first — pinned above the video grid so the host never misses
-                someone waiting, even on a short mobile dock where the elastic grid
-                would otherwise push the list out of view. */}
-            {!isGuest && (waiting.length > 0 || leftWaiters.length > 0) && !willAutoAdmit() && (
-              <div className="shrink-0 p-2.5 border-b border-[color:var(--line-soft)]">
-                <LobbyList waiting={waiting} admit={admit} hint={s.shareHint} title={s.lobbyList} admitLabel={s.admit} leftLabel={s.leftLobby} leftAt={s.leftAt} locale={locale} left={leftWaiters} live staleIds={staleIds} />
-              </div>
-            )}
             {/* Full-bleed elastic video grid: tiles fill their cells (no gaps/margins),
                 the layout (cols×rows) adapts to the participant count + maximise. */}
             <div className="grid grid-cols-2 gap-0 max-[640px]:flex-1 max-[640px]:min-h-0 max-[640px]:[grid-template-columns:var(--gc)] max-[640px]:[grid-template-rows:var(--gr)]" style={tilesStyle} data-testid="call-tiles">
               <ParticipantTile name={name || s.you} stream={local} camOn={cam} muted={!mic} self muteLabel={s.muteThem} speaking={speaking && mic} />
               {inCallPeers.map(([id, info]) => (
-                <ParticipantTile key={id} name={info.name || '•'} stream={peers.get(id)} camOn={info.cam} muted={info.muted} self={false} onMute={() => forceMute(id)} muteLabel={s.muteThem} onVerify={() => void openVerify(id)} verifyLabel={s.verify} idle={staleIds.has(id)} idleLabel={s.reconnecting} onSize={(px) => reportSize(id, 'tile', px)} speaking={speakingIds.has(id) && !info.muted}
+                <ParticipantTile key={id} name={info.name || '•'} stream={peers.get(id)} camOn={info.cam} muted={info.muted} self={false} onMute={() => forceMute(id)} muteLabel={s.muteThem} onVerify={() => void openVerify(id)} verifyLabel={s.verify} idle={staleIds.has(id)} idleLabel={s.reconnecting} reconnecting={reconnectingIds.has(id)} reconnectingLabel={s.reconnectingTo(info.name || '•')} onSize={(px) => reportSize(id, 'tile', px)} speaking={speakingIds.has(id) && !info.muted}
                   onAdd={() => addOrAskContact(id, info)} added={!!info.link && contactCodes.has(info.link)}
                   pending={!info.link && requestedIds.has(id)} pendingLabel={s.contactAsked}
                   addLabel={info.link ? s.addContact : s.askToSave} addedLabel={s.savedContact} />
@@ -2471,26 +2478,15 @@ export default function CallsTool() {
         )}
       </div>
 
-      {/* ---- mobile: the dock, put away ----
-          Putting the dock away leaves its title bar docked above the toolbar,
-          so it is found again where it went rather than behind an icon. The
-          bar opens it again on the panel it showed last. */}
-      {!dockMode && (
-        <button type="button" onClick={toggleDock} data-testid="call-dock-bar" aria-label={s.dock}
-          className="hidden max-[640px]:flex items-center justify-between shrink-0 h-11 ps-3.5 pe-1.5 border-0 border-t border-[color:var(--line)] bg-[var(--surface)] text-ink-soft cursor-pointer">
-          <span className="flex items-center gap-1.5 text-[0.82rem] font-semibold [&_svg]:w-[16px] [&_svg]:h-[16px]">
-            {lastPanel.current === 'r' ? <SmileIcon /> : lastPanel.current === 'c' ? <ChatIcon /> : <UsersIcon />}
-            <span>{lastPanel.current === 'r' ? s.reactions : lastPanel.current === 'c' ? s.chat : s.participants}</span>
-            {(unseen.p + unseen.c) > 0 && <span data-testid="call-dock-bar-badge" className="min-w-5 h-5 px-1.5 grid place-items-center rounded-full bg-green-600 text-sand-50 text-[0.7rem] leading-none">{unseen.p + unseen.c}</span>}
-          </span>
-          <span className="grid place-items-center w-8 h-8 [&_svg]:w-[18px] [&_svg]:h-[18px]" aria-hidden="true"><DockIcon /></span>
-        </button>
-      )}
-
       {/* ---- mobile bottom bar ---- */}
       <footer className="hidden max-[640px]:flex items-center gap-1.5 px-2 py-2 border-t border-[color:var(--line)] bg-[var(--surface)]">
         <IconBtn onClick={toggleCam} active={cam} title={cam ? s.camOff : s.camOn}>{cam ? <CameraIcon /> : <CamOffIcon />}</IconBtn>
         <IconBtn onClick={toggleMic} active={mic} danger={!mic} flash={speaking} title={mic ? s.muteMe : s.unmuteMe}>{mic ? <MicIcon /> : <MicOffIcon />}</IconBtn>
+        {/* Each panel of the dock is its own icon here, as on desktop: the dock's
+            title used to be a dropdown, and a put-away dock left a bar of its own
+            above this one — a second people icon a tap away from the first. */}
+        <IconBtn onClick={() => toggleMode('p')} active={showParticipants} title={s.participants} testid="call-participants-open" badge={unseen.p || undefined}><UsersIcon /></IconBtn>
+        <IconBtn onClick={() => toggleMode('c')} active={showChat} title={s.chat} testid="call-chat-open" badge={unseen.c || undefined}><ChatIcon /></IconBtn>
         <IconBtn onClick={() => toggleMode('r')} active={showReactions} title={s.reactions} testid="call-react-open"><SmileIcon /></IconBtn>
         {/* Ending the call sits apart, across the bar from the mic, settings beside it. */}
         <div className="flex-1" />

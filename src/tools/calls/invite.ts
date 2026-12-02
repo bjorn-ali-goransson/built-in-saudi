@@ -63,6 +63,9 @@ export interface InviteOptions {
    *  ("Sara's meeting") rather than invited to, so the picture reads as the
    *  question, and the caption opens with it. */
   ask?: string
+  /** Who the meeting is with, comma-separated: the question names the meeting
+   *  "Sara's meeting with Ahmed and Layla" when it has no title of its own. */
+  guests?: string
 }
 
 /** The faces a picture is set in: the host's one typeface for everything when
@@ -104,9 +107,10 @@ function cover(x: Ctx, img: HTMLImageElement, W: number, H: number) {
   x.drawImage(img, (W - w) / 2, (H - h) / 2, w, h)
 }
 
-/** A meeting's invitation: the title, the start time if there is one, the QR
- *  and the link. Nothing else — the picture is read at a glance in a chat, and
- *  the QR and the link say how to join without being told. */
+/** A meeting's invitation: the title, the start time if there is one, the QR,
+ *  the link and the title again. Nothing else — the picture is read at a
+ *  glance in a chat, and the QR and the link say how to join without being
+ *  told. */
 export function meetingTitle(ar: boolean, host = '', custom = '') {
   if (custom.trim()) return custom.trim()
   host = host.trim()
@@ -114,34 +118,53 @@ export function meetingTitle(ar: boolean, host = '', custom = '') {
   return ar ? `انضم إلى اجتماع ${host}` : `Join ${host}’s meeting`
 }
 
-/** What a meeting is called where somebody is about to join it: its own
- *  title, else the organiser's meeting, else simply a meeting. The invitation
- *  asks ("Join my meeting"); the screen it leads to names what you are joining. */
-export function meetingName(ar: boolean, host = '', custom = '') {
-  if (custom.trim()) return custom.trim()
-  host = host.trim()
-  if (!host) return ar ? 'اجتماع' : 'Meeting'
-  return ar ? `اجتماع ${host}` : `${host}’s meeting`
+/** The people a meeting is with, as one phrase ("Ahmed and Layla"): typed as
+ *  a comma list, in either language's comma, and joined the reader's way. */
+export function guestList(ar: boolean, guests = '') {
+  const names = guests.split(/[,،]/).map((n) => n.trim()).filter(Boolean)
+  if (!names.length) return ''
+  // ListFormat is in every current browser but not in this project's ES2020 lib.
+  const LF = (Intl as unknown as { ListFormat?: new (l: string, o: object) => { format(x: string[]): string } }).ListFormat
+  try {
+    if (LF) return new LF(ar ? 'ar' : 'en', { type: 'conjunction' }).format(names)
+    return names.join(ar ? '، ' : ', ')
+  } catch {
+    return names.join(ar ? '، ' : ', ')
+  }
 }
 
-async function drawMeeting(url: string, ar: boolean, when: string, host = '', background = '', custom = '', emoji = '', ask = ''): Promise<HTMLCanvasElement> {
+/** What a meeting is called where somebody is about to join it: its own
+ *  title, else the organiser's meeting (with whom, when the organiser said),
+ *  else simply a meeting. The invitation asks ("Join my meeting"); the screen
+ *  it leads to names what you are joining. */
+export function meetingName(ar: boolean, host = '', custom = '', guests = '') {
+  if (custom.trim()) return custom.trim()
+  host = host.trim()
+  const people = guestList(ar, guests)
+  const base = host ? (ar ? `اجتماع ${host}` : `${host}’s meeting`) : (ar ? 'اجتماع' : 'Meeting')
+  return people ? (ar ? `${base} مع ${people}` : `${base} with ${people}`) : base
+}
+
+async function drawMeeting(url: string, ar: boolean, when: string, host = '', background = '', custom = '', emoji = '', ask = '', guests = ''): Promise<HTMLCanvasElement> {
   const b = callsHost().brand
   const family = b.font || 'system-ui, sans-serif'
-  const title = ask ? meetingName(ar, host, custom) : meetingTitle(ar, host, custom)
+  const title = ask ? meetingName(ar, host, custom, guests) : meetingTitle(ar, host, custom)
   if (b.font) await fontsReady(b.font, ask + title + when + url)
   const bg = background ? await loadImg(background).catch(() => null) : null
   const W = 620, qs = 360, qx = (W - qs) / 2
   // The question takes a line of its own above the title.
   const down = ask ? 44 : 0
   const qy = (when ? 186 : 140) + down
-  const H = qy + qs + 96
+  // The headline again under the link: a chat (WhatsApp) often shows only the
+  // bottom of a tall picture, and a QR and a link alone do not say what for.
+  const H = qy + qs + 156
   const c = document.createElement('canvas'); c.width = W; c.height = H
   const x = c.getContext('2d')!
   x.fillStyle = b.bg; x.fillRect(0, 0, W, H)
   if (bg) {
     cover(x, bg, W, H)
     panel(x, 24, 32, W - 48, qy - 64, b.bg)
-    panel(x, 24, qy + qs + 26, W - 48, 52, b.bg)
+    panel(x, 24, qy + qs + 26, W - 48, 112, b.bg)
   }
   x.textAlign = 'center'
   words(x, ar)
@@ -167,13 +190,15 @@ async function drawMeeting(url: string, ar: boolean, when: string, host = '', ba
   }
   x.fillStyle = b.accent
   link(x, readable(url), W / 2, qy + qs + 62, W - 40, family, 18)
+  words(x, ar); x.fillStyle = b.ink
+  fit(x, ask || title, W / 2, qy + qs + 118, W - 72, '700', family, 36)
   return c
 }
 
 export async function makeInvite(url: string, code: string, ar = false, opts: InviteOptions = {}): Promise<Blob> {
   const at = opts.at && !Number.isNaN(opts.at.getTime()) ? opts.at : null
   const when = at ? atLine(at, ar, opts.meeting ? opts.minutes : 0) : ''
-  if (opts.meeting) return finish(await drawMeeting(url, ar, when, opts.host, opts.background, opts.title, opts.emoji, opts.ask?.trim()), url, ar, true, when, opts.host, opts.title, opts.ask?.trim())
+  if (opts.meeting) return finish(await drawMeeting(url, ar, when, opts.host, opts.background, opts.title, opts.emoji, opts.ask?.trim(), opts.guests), url, ar, true, when, opts.host, opts.title, opts.ask?.trim(), opts.guests)
   // A start time takes a line of its own between the title and the QR.
   const drop = when ? 44 : 0
   const W = 620, H = 780 + drop
@@ -211,7 +236,7 @@ export async function makeInvite(url: string, code: string, ar = false, opts: In
 
 /** The PNG, with the invitation and the link in it as text, so the link
  *  survives the picture being forwarded on its own. */
-async function finish(c: HTMLCanvasElement, url: string, ar: boolean, meeting: boolean, when: string, host = '', custom = '', ask = ''): Promise<Blob> {
+async function finish(c: HTMLCanvasElement, url: string, ar: boolean, meeting: boolean, when: string, host = '', custom = '', ask = '', guests = ''): Promise<Blob> {
   const b = callsHost().brand
   const blob: Blob = await new Promise((res) => c.toBlob((x) => res(x!), 'image/png'))
   const who = host.trim()
@@ -220,7 +245,7 @@ async function finish(c: HTMLCanvasElement, url: string, ar: boolean, meeting: b
     ? (meeting ? (who ? `انضم إلى اجتماع ${who}` : 'انضم للاجتماع') : 'انضم إلى مكالمتي') + ` في «${b.name.ar}»`
     : `Join ${who ? `${who}’s` : 'my'} ${b.name.en} ${meeting ? 'meeting' : 'call'}`
   const caption = ask
-    ? `${ask}: ${meetingName(ar, host, custom)}${at}: ${url}`
+    ? `${ask}: ${meetingName(ar, host, custom, guests)}${at}: ${url}`
     : `${custom.trim() || join}${at}: ${url}`
   return addPngText(await blob.arrayBuffer(), 'Description', caption)
 }
