@@ -120,7 +120,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
   const isGuestSecret = (g) => typeof g === 'string' && g.length >= 16 && g.length <= 128
   /** What anybody may know about a slot: the time, its length, how it is being
    *  agreed, and who has confirmed. Never the secrets or the subscriptions. */
-  const publicSlot = (m) => (m.slot ? { at: m.slot.at, minutes: m.slot.minutes, mode: m.slot.mode, organiser: !!m.slot.org, guest: !!m.slot.guest, title: m.slot.title || '', by: m.slot.by || '', hours: m.slot.hours || null, gtz: m.slot.gtz || '' } : null)
+  const publicSlot = (m) => (m.slot ? { at: m.slot.at, minutes: m.slot.minutes, mode: m.slot.mode, organiser: !!m.slot.org, guest: !!m.slot.guest, title: m.slot.title || '', by: m.slot.by || '', with: m.slot.with || '', hours: m.slot.hours || null, gtz: m.slot.gtz || '' } : null)
   /** The address a notification opens: the meeting's own link for the guest,
    *  the schedule page for the organiser, each carrying the status as it is. */
   function linkFor(code, m, role) {
@@ -130,6 +130,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
     if (sl?.minutes) q.set('dur', String(sl.minutes))
     if (sl?.title) q.set('title', sl.title)
     if (sl?.by && role === 'guest') q.set('by', sl.by)
+    if (sl?.with) q.set('with', sl.with)
     const ok = (sl?.org ? 'o' : '') + (sl?.guest ? 'g' : '')
     if (ok) q.set('ok', ok)
     return `${SITE}${role === 'guest' ? '/call/join' : '/schedule'}?${q.toString().replace(/%3A/g, ':')}`
@@ -359,12 +360,12 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
      *  organiser's side is confirmed by proposing it), or the length alone
      *  for the guest to pick a time, within the organiser's hours if given.
      *  Either way the guest has to answer again. */
-    async schedule({ token, code, at, minutes, mode, title, by, hours }) {
+    async schedule({ token, code, at, minutes, mode, title, by, with: guests, hours }) {
       const { id, m } = await ownMeeting(token, code)
       const md = mode === 'pick' ? 'pick' : 'confirm'
       const t = md === 'confirm' ? cleanAt(at) : null
       if (md === 'confirm' && !t) throw new MeetError(400, 'a time')
-      let next = { ...m, slot: { at: t, minutes: cleanMinutes(minutes), mode: md, org: md === 'confirm', guest: false, title: clean(title, 60), by: clean(by, 40), hours: md === 'pick' ? cleanHours(hours) : null }, expiresAt: now() + IDLE_MS }
+      let next = { ...m, slot: { at: t, minutes: cleanMinutes(minutes), mode: md, org: md === 'confirm', guest: false, title: clean(title, 60), by: clean(by, 40), with: clean(guests, 120), hours: md === 'pick' ? cleanHours(hours) : null }, expiresAt: now() + IDLE_MS }
       await store.set('meetings', id, next)
       next = await tell(id, next, 'guest', md === 'pick' ? 'pick' : 'proposed', next.slot.by)
       return { slot: publicSlot(next) }
@@ -467,7 +468,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
         const bg = await live('meetBackgrounds', m.id)
         meetings.push({
           code: m.id, createdAt: m.createdAt || null, expiresAt: m.expiresAt,
-          title: m.slot?.title || '', by: m.slot?.by || '', at: m.slot?.at || null, minutes: m.slot?.minutes || 0, mode: m.slot?.mode || null,
+          title: m.slot?.title || '', by: m.slot?.by || '', with: m.slot?.with || '', at: m.slot?.at || null, minutes: m.slot?.minutes || 0, mode: m.slot?.mode || null,
           guestName: m.guestName || '', guestAnswered: !!m.guestKey,
           organiserDevices: (m.orgSubs || []).length, guestDevices: (m.guestSubs || []).length,
           background: !!bg,
