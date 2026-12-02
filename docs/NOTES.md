@@ -6506,6 +6506,51 @@ through a line") is verified to fail when the slicer ignores block boundaries.
 - **Leaving a show lands on the slide it reached**, as every presentation app
   does; the case drives the show past a hidden slide and back before Escape.
 
+## Find a Time (`find-time`)
+
+A group poll for a meeting time (Doodle/When2meet's job; Book Me is the other
+job, one host's bookable slots, and keeps its own search phrases).
+
+- **Slots are instants, not wall-clock times.** A poll is 7 × 48 half-hours from
+  the organiser's midnight today in their zone (`zonedMidnight`, two passes so a
+  DST day lands right; checked for Riyadh, New York's spring-forward day,
+  Kathmandu's +5:45). Each browser lays the slots out on its own clock
+  (`lib.ts` `layout`), so somebody hours away sees the same instants on other
+  rows, and the week may spill into an eighth column. A +x:45 zone rounds each
+  slot down to its half-hour row, still one slot per row.
+- **"Suits everyone" means everyone who has answered, once two have.** Somebody
+  who has not opened the link does not veto every time. The page also shows the
+  best-so-far count when nothing suits all.
+- **Holding a name** is a passkey claim on an invited name (or a new one); a
+  held name is not offered to anybody else, which is what stops a second
+  holder of the link answering for you.
+- **The grid is lines and fills, not outlines.** The first version was a CSS
+  grid where every cell drew its own start and bottom border (dashed on the
+  half hour) and each marked cell an inset outline; together they read as
+  broken, doubled lines (reported). It is now a `<table>`, `border-separate`
+  with zero spacing, in which each cell draws only its bottom and inline-end
+  hairline, darker on the hour; the scroller draws the outer edge. Real
+  `border-collapse` was not used: a sticky header cell leaves its collapsed
+  border behind when it scrolls. State is a faded fill: blue where somebody
+  marked a time (darker as more did, strongest for my own), green with a
+  check where it suits everyone, grey for past. Gold for "everyone" was
+  dropped: it read as a warning. An edge bar on my own times was tried, 3px
+  then 2px, and dropped as too heavy.
+  The hour labels' column has no row lines: a label nudged up by a guessed
+  `0.55em` sat slightly on its line (reported). Each is now absolutely
+  centred on the hour line (`top:-0.5px; translate -50%`).
+- The grid opens scrolled to 08:00, or to the earliest time ANYBODY marked:
+  the first e2e run showed the organiser's morning hidden above the fold for an
+  invitee three hours behind.
+- The e2e (`e2e/find-time.spec.ts`) runs `findTimeCore` itself in memory behind
+  `page.route` on the production URL, with Chromium's virtual authenticator
+  (CDP `WebAuthn.*`) and two contexts in different `timezoneId`s. That is why
+  `@simplewebauthn/server` is also a ROOT devDependency. It was checked to fail
+  when the core pushes on every change instead of on a consensus change.
+  A drag in a test must centre the cell first (`scrollIntoView({block:'center',
+  behavior:'instant'})`): at the scroller's edge a cell is under the sticky day
+  header, and the page's smooth scrolling moves cells while they are measured.
+
 ## Conventions
 
 - **A known backlog is not a stopping point.** If a turn would end with "still
@@ -7688,6 +7733,41 @@ from the URL) to make that a config flip, not a rewrite. Trend home toward a
   Calls gained two host fields for it: `newMeetingPath` (where "new call" and
   "start your own" go instead of an unowned lobby) and `pendingRoom` (a known
   meeting nobody has started is waited in, not shown as ended).
+- **Find a Time** (`functions/findTime.js` over `functions/findTimeCore.js`, one
+  function `find-time` with `action` in the body; tool `src/tools/find-time/`):
+  group availability polls. People sign up and in with a PASSKEY only (RP
+  `built-in-saudi.com`, the same ceremony as Sawi Kalam's `meetCore`, but its own
+  collections: a passkey is bound to its site). Firestore `ftUsers`,
+  `ftCredentials` (public keys), `ftChallenges` (5 min), `ftPolls/{code}`. A
+  person and their passkeys are forgotten after a month idle; **a poll is
+  deleted a month after it is made, use does not renew it**. All four are in
+  the deploy's TTL list. `ftPolls.members` (uids holding a name) exists only so
+  `myData`/`deleteAccount` find a person's polls with one `array-contains`.
+  **Not covered by the Google `my-data`** (no `sub`): the tool's own "Your data"
+  sheet is its `my-data`, and the Privacy page says so. Live updates are polling
+  `get` with the version the page has (`{unchanged}` costs one read), every 3s
+  while visible, 20s hidden. Web push (shared VAPID) goes to every subscription
+  on the poll when the set of slots that suit everyone who answered changes, and
+  only then; 404/410 drops the subscription.
+- **Prayer-times calendar feed** (`functions/prayerCalendar.js` over
+  `functions/prayerCalendarCore.js`, one public GET `prayer-calendar`; the
+  "Add to calendar" sheet in Prayer Times, `src/tools/prayer-times/feed.ts`):
+  an `.ics` address calendar apps subscribe to. **Stateless**: the query string
+  (`lat lng tz lang p d name`) is the whole subscription, so nothing is stored,
+  nothing is in TTL, and `my-data` has nothing to cover. Each read recomputes a
+  week back and 60 days ahead (Umm al-Qura via `adhan`); UIDs are
+  `date-prayer-place`, so a refresh updates rather than duplicates. Times are
+  UTC `Z`; the DAYS are the location's, via `Intl`, built with the local
+  `Date` constructor because adhan reads dates back with local getters
+  (server zone independent). `Cache-Control: public, max-age=21600`.
+  Google takes `webcal:` in `calendar.google.com/calendar/r?cid=`, Apple opens
+  `webcal:` itself, Outlook takes `https:` in `outlook.live.com/…/addfromweb?url=`.
+  Google ignores `REFRESH-INTERVAL` and VALARMs in subscriptions, so this is
+  for seeing the times, not for alerts. **A city is sent at its exact
+  coordinates, "my location" at two decimals** (about 1 km; the address is in
+  request logs, the Privacy page says so): two decimals moved Makkah's sunrise
+  from 06:30 to 06:29, so rounding a public city bought nothing and cost a
+  disagreement with the page; for your own position it can cost a minute.
 - **Functions deploy = CI** (not manual gcloud): `.github/workflows/deploy-functions.yml`
   deploys on any `functions/**` change — **only the functions that change touches**,
   six at a time (`scripts/functions-plan.mjs` maps each module to its handlers: a

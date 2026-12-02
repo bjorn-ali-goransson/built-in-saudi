@@ -2,13 +2,14 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Coordinates, CalculationMethod, PrayerTimes, Prayer } from 'adhan'
 import { useLocale } from '../../i18n'
-import { BellIcon, CogIcon } from '../../components/icons'
+import { BellIcon, CogIcon, CalendarIcon, CopyIcon, CheckIcon } from '../../components/icons'
 import { Spinner } from '../../components/ui'
 import { Button, Pill, Select, Sheet, SheetTitle, SheetActions } from '../../components/ui'
 import { pushSupported, currentSubscription, enablePush, disablePush, touchSubscription } from '../../lib/push'
 import { alertsHelp } from './alertsHelp'
 import { reverseGeocode } from './geo'
 import { CITIES, DEFAULT_CITY } from './cities'
+import { FEED_PRAYERS, FEED_LENGTHS, feedUrl, webcalUrl, googleUrl, outlookUrl, loadFeedOptions, saveFeedOptions, type FeedOptions } from './feed'
 
 type PrayerKey = 'fajr' | 'sunrise' | 'duha' | 'dhuhr' | 'asr' | 'maghrib' | 'isha'
 
@@ -57,6 +58,12 @@ const STR = {
     alertsFailed: 'We couldn’t turn on alerts just yet', alertsFixHint: 'Try this:',
     notifyNote: 'We’ll store your location to send alerts. Turn off anytime.',
     prayers: { fajr: 'Fajr', sunrise: 'Sunrise', duha: 'Ḍuḥā', dhuhr: 'Dhuhr', asr: 'Asr', maghrib: 'Maghrib', isha: 'Isha' },
+    addCalendar: 'Add to calendar', calTitle: 'Prayer times in your calendar',
+    calBody: (place: string) => `Subscribe your calendar to the prayer times for ${place}. It keeps itself up to date: there is nothing to re-import.`,
+    calWhich: 'Which times', calLength: 'Each event lasts', calGoogle: 'Google Calendar', calApple: 'Apple Calendar', calOutlook: 'Outlook',
+    calCopy: 'Copy link', calCopied: 'Copied', calOther: 'Any other calendar app: add a calendar “from URL” and paste the link.',
+    calNotes: 'Calendars refresh on their own schedule (Google every few hours to a day). They do not alert you; use the alerts above for that. If you use your own location, the link carries it rounded to about a kilometre.',
+    calNone: 'Pick at least one time.',
   },
   ar: {
     location: 'الموقع', useMyLocation: 'استخدم موقعي', myLocation: 'موقعي',
@@ -92,6 +99,12 @@ const STR = {
     alertsFailed: 'تعذّر تفعيل التنبيهات حتى الآن', alertsFixHint: 'جرّب هذا:',
     notifyNote: 'سنحفظ موقعك لإرسال التنبيهات. يمكنك الإيقاف في أي وقت.',
     prayers: { fajr: 'الفجر', sunrise: 'الشروق', duha: 'الضحى', dhuhr: 'الظهر', asr: 'العصر', maghrib: 'المغرب', isha: 'العشاء' },
+    addCalendar: 'أضِف إلى التقويم', calTitle: 'مواقيت الصلاة في تقويمك',
+    calBody: (place: string) => `اشترك من تقويمك في مواقيت الصلاة في ${place}. يتحدّث تلقائيًا: لا حاجة لاستيراده من جديد.`,
+    calWhich: 'أي الأوقات', calLength: 'مدة كل حدث', calGoogle: 'تقويم Google', calApple: 'تقويم Apple', calOutlook: 'Outlook',
+    calCopy: 'نسخ الرابط', calCopied: 'نُسخ', calOther: 'أي تطبيق تقويم آخر: أضِف تقويمًا «من رابط» والصق الرابط.',
+    calNotes: 'تتحدّث التقويمات وفق جدولها (Google كل بضع ساعات إلى يوم). ولا تنبّهك؛ استخدم التنبيهات أعلاه لذلك. وإن استخدمت موقعك، يحمله الرابط مقرَّبًا إلى نحو كيلومتر.',
+    calNone: 'اختر وقتًا واحدًا على الأقل.',
   },
 }
 
@@ -172,6 +185,7 @@ export default function PrayerTimesTool() {
   const [autoLoc, setAutoLoc] = useState(readAutoLoc)
   const [followToast, setFollowToast] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [calOpen, setCalOpen] = useState(false)
   const [viewDateStr, setViewDateStr] = useState('') // '' = live (now-centric)
   const [showMore, setShowMore] = useState(false)
   const dateRef = useRef<HTMLInputElement>(null)
@@ -513,6 +527,9 @@ export default function PrayerTimesTool() {
             onClick={() => (pushOn ? setSettingsOpen(true) : enableAlerts())}>
             {pushOn ? <CogIcon /> : <BellIcon />} {pushOn ? s.alertsOn : s.enableAlerts}
           </button>
+          <button className={HERO_PILL} data-testid="pray-calendar" onClick={() => setCalOpen(true)}>
+            <CalendarIcon /> {s.addCalendar}
+          </button>
         </div>
       </section>
       {geoError && <p className="text-[color:var(--danger)] text-[0.9rem]">{geoError}</p>}
@@ -570,6 +587,8 @@ export default function PrayerTimesTool() {
           onApply={applyPrefs} onDisable={disableAlerts} onClose={() => setSettingsOpen(false)} />
       )}
 
+      {calOpen && <CalendarFeedSheet s={s} locale={locale} loc={loc} isCity={cityId !== ''} onClose={() => setCalOpen(false)} />}
+
       {followToast && (
         <div className="fixed inset-x-3 bottom-4 z-[70] mx-auto max-w-[26rem] bg-green-600 text-sand-100 px-4 py-3 rounded-lg shadow-[var(--shadow-md)] text-[0.9rem] leading-snug animate-[fadeUp_0.3s_ease]" role="status" data-testid="follow-toast">
           {followToast}
@@ -624,6 +643,68 @@ function AlertSettings({ s, prefs, busy, isGeo, autoLoc, onAutoLoc, onApply, onD
           <Button data-testid="set-disable" disabled={busy} onClick={onDisable}>{s.turnOff}</Button>
           <Button variant="primary" data-testid="set-done" onClick={onClose}>{s.done}</Button>
         </SheetActions>
+    </Sheet>
+  )
+}
+
+/** Subscribe a calendar app to this location's prayer times
+ *  (functions/prayerCalendarCore.js): the address is the whole subscription. */
+function CalendarFeedSheet({ s, locale, loc, isCity, onClose }: {
+  s: typeof STR['en']; locale: 'en' | 'ar'; loc: Loc; isCity: boolean; onClose: () => void
+}) {
+  const [opts, setOpts] = useState<FeedOptions>(loadFeedOptions)
+  const [copied, setCopied] = useState(false)
+  const set = (o: FeedOptions) => { setOpts(o); saveFeedOptions(o) }
+  const url = feedUrl(loc, opts, locale, isCity)
+  const none = opts.prayers.length === 0
+  const link = 'no-underline inline-flex items-center justify-center gap-2 px-[1rem] py-[0.65rem] rounded-md border border-[color:var(--line)] bg-[var(--surface)] font-semibold text-[0.92rem] hover:border-[color-mix(in_srgb,var(--color-ink)_22%,transparent)] aria-disabled:opacity-40 aria-disabled:pointer-events-none'
+  async function copy() {
+    try { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1800) } catch { /* the field is selectable */ }
+  }
+  return (
+    <Sheet data-testid="cal-sheet" onClose={onClose}>
+      <SheetTitle>{s.calTitle}</SheetTitle>
+      <p className="text-[0.92rem] text-ink-soft">{s.calBody(loc.label)}</p>
+
+      <div className="grid gap-2">
+        <span className="text-[0.82rem] font-semibold text-ink-soft">{s.calWhich}</span>
+        <div className="flex flex-wrap gap-x-4 gap-y-2">
+          {FEED_PRAYERS.map((k) => (
+            <label key={k} className="inline-flex items-center gap-2 text-[0.92rem] cursor-pointer">
+              <input type="checkbox" className="w-[18px] h-[18px] accent-green-600" data-testid={`cal-p-${k}`}
+                checked={opts.prayers.includes(k)}
+                onChange={(e) => set({ ...opts, prayers: e.target.checked ? [...opts.prayers, k] : opts.prayers.filter((x) => x !== k) })} />
+              {s.prayers[k]}
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-4">
+        <span className="whitespace-nowrap">{s.calLength}</span>
+        <Select value={opts.minutes} data-testid="cal-length" onChange={(e) => set({ ...opts, minutes: Number(e.target.value) })}>
+          {FEED_LENGTHS.map((m) => <option key={m} value={m}>{s.minShort(m)}</option>)}
+        </Select>
+      </div>
+
+      {none ? <p className="text-[0.88rem] text-[color:var(--danger)]">{s.calNone}</p> : null}
+      <div className="grid grid-cols-3 gap-2 max-[560px]:grid-cols-1">
+        <a className={link} href={googleUrl(url)} target="_blank" rel="noopener noreferrer" aria-disabled={none} data-testid="cal-google">{s.calGoogle}</a>
+        <a className={link} href={webcalUrl(url)} aria-disabled={none} data-testid="cal-apple">{s.calApple}</a>
+        <a className={link} href={outlookUrl(url, s.calTitle)} target="_blank" rel="noopener noreferrer" aria-disabled={none} data-testid="cal-outlook">{s.calOutlook}</a>
+      </div>
+      <div className="grid gap-1.5">
+        <div className="flex gap-2">
+          <input readOnly value={url} dir="ltr" onFocus={(e) => e.currentTarget.select()} data-testid="cal-url"
+            className="flex-1 min-w-0 font-mono text-[0.78rem] px-3 py-2 rounded-md border border-[color:var(--line)] bg-[var(--surface)] text-ink-soft" />
+          <Button onClick={copy} disabled={none} data-testid="cal-copy">{copied ? <CheckIcon /> : <CopyIcon />}{copied ? s.calCopied : s.calCopy}</Button>
+        </div>
+        <p className="text-[0.8rem] text-ink-faint">{s.calOther}</p>
+      </div>
+      <p className="text-[0.8rem] text-ink-faint">{s.calNotes}</p>
+      <SheetActions>
+        <Button variant="primary" onClick={onClose}>{s.done}</Button>
+      </SheetActions>
     </Sheet>
   )
 }
