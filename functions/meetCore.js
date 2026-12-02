@@ -120,10 +120,17 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
   const isGuestSecret = (g) => typeof g === 'string' && g.length >= 16 && g.length <= 128
   /** What anybody may know about a slot: the time, its length, how it is being
    *  agreed, and who has confirmed. Never the secrets or the subscriptions. */
-  const publicSlot = (m) => (m.slot ? { at: m.slot.at, minutes: m.slot.minutes, mode: m.slot.mode, organiser: !!m.slot.org, guest: !!m.slot.guest, title: m.slot.title || '', by: m.slot.by || '', with: m.slot.with || '', hours: m.slot.hours || null, gtz: m.slot.gtz || '' } : null)
+  const publicSlot = (m) => (m.slot ? { at: m.slot.at, minutes: m.slot.minutes, mode: m.slot.mode, organiser: !!m.slot.org, guest: !!m.slot.guest, yes: m.slot.yes || [], title: m.slot.title || '', by: m.slot.by || '', with: m.slot.with || '', hours: m.slot.hours || null, gtz: m.slot.gtz || '' } : null)
+  // A meeting with several guests is answered by each of them, from a link of
+  // their own that carries their name (`name=`): the name is the key their
+  // secret is bound to, and the guests named in `with` are who must confirm.
+  // A link without a name is the single guest of before, bound by `guestKey`.
+  const nameKey = (n) => clean(n, 40).toLowerCase()
+  const guestNames = (w) => String(w || '').split(/[,\u060c]/).map((n) => n.trim()).filter(Boolean)
+  const allYes = (w, yes) => { const want = guestNames(w).map(nameKey); return want.every((k) => yes.some((y) => nameKey(y) === k)) }
   /** The address a notification opens: the meeting's own link for the guest,
    *  the schedule page for the organiser, each carrying the status as it is. */
-  function linkFor(code, m, role) {
+  function linkFor(code, m, role, name) {
     const q = new URLSearchParams({ code })
     const sl = m.slot
     if (sl?.at) q.set('at', new Date(sl.at).toISOString().slice(0, 16) + 'Z')
@@ -133,6 +140,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
     if (sl?.with) q.set('with', sl.with)
     const ok = (sl?.org ? 'o' : '') + (sl?.guest ? 'g' : '')
     if (ok) q.set('ok', ok)
+    if (name && role === 'guest') q.set('name', name)
     return `${SITE}${role === 'guest' ? '/call/join' : '/schedule'}?${q.toString().replace(/%3A/g, ':')}`
   }
   const TEXT = {
@@ -141,6 +149,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
       pick: (by) => [`${by || 'The organiser'} asks you to pick a time`, 'Open the invitation to choose one.'],
       picked: (g, when) => [`${g || 'Your guest'} picked a time`, when ? `${when}. Open the meeting to confirm it.` : 'Open the meeting to confirm it.'],
       agreed: (g) => [`${g || 'Your guest'} confirmed the time`, 'The meeting is agreed.'],
+      partly: (g) => [`${g || 'A guest'} confirmed the time`, 'Others have yet to answer.'],
       confirmed: (by) => [`${by || 'The organiser'} confirmed the time`, 'The meeting is agreed.'],
       cleared: (by) => [`${by || 'The organiser'} withdrew the time`, 'Your answer no longer applies. Open the invitation to see it.'],
     },
@@ -149,6 +158,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
       pick: (by) => [`${by || 'المنظّم'} يطلب منك اختيار موعد`, 'افتح الدعوة لتختار موعدًا.'],
       picked: (g, when) => [`${g || 'ضيفك'} اختار موعدًا`, when ? `${when}. افتح الاجتماع لتأكيده.` : 'افتح الاجتماع لتأكيده.'],
       agreed: (g) => [`${g || 'ضيفك'} أكّد الموعد`, 'تم الاتفاق على الاجتماع.'],
+      partly: (g) => [`${g || 'أحد الضيوف'} أكّد الموعد`, 'لم يردّ الآخرون بعد.'],
       confirmed: (by) => [`${by || 'المنظّم'} أكّد الموعد`, 'تم الاتفاق على الاجتماع.'],
       cleared: (by) => [`${by || 'المنظّم'} ألغى الموعد`, 'لم يعد ردّك ساريًا. افتح الدعوة لترى ذلك.'],
     },
@@ -180,7 +190,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
     for (const s of subs) {
       const [title, body] = (TEXT[s.locale] || TEXT.en)[kind](who, whenFor(m.slot, s))
       try {
-        await notify(s.sub, { title, body, url: linkFor(code, m, role), tag: `sk-${code}` })
+        await notify(s.sub, { title, body, url: linkFor(code, m, role, s.name), tag: `sk-${code}` })
         keep.push(s)
       } catch (e) { if (!(e && (e.statusCode === 404 || e.statusCode === 410))) keep.push(s) }
     }
@@ -253,13 +263,19 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
     if (m.owner !== s.uid) throw new MeetError(403, 'not yours')
     return { id, m, s, org }
   }
-  async function guestMeeting(code, guest) {
+  async function guestMeeting(code, guest, name) {
     if (!isGuestSecret(guest)) throw new MeetError(400, 'guest')
     const id = clean(code, 20)
-    const m = await live('meetings', id)
+    let m = await live('meetings', id)
     if (!m) throw new MeetError(404, 'no such meeting')
-    if (m.guestKey && m.guestKey !== sha(guest)) throw new MeetError(403, 'somebody else answered')
-    return { id, m }
+    const k = nameKey(name)
+    if (k) {
+      const bound = m.guestKeys?.[k]
+      if (bound && bound !== sha(guest)) throw new MeetError(403, 'somebody else answered')
+      // The first browser to use a name's link is that guest from then on.
+      if (!bound) m = { ...m, guestKeys: { ...(m.guestKeys || {}), [k]: sha(guest) } }
+    } else if (m.guestKey && m.guestKey !== sha(guest)) throw new MeetError(403, 'somebody else answered')
+    return { id, m, name: k ? clean(name, 40) : '' }
   }
 
   const issue = (uid, name) => ({ token: sign({ uid, name, exp: now() + SESSION_MS }), name })
@@ -347,12 +363,15 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
     },
 
     /** What anybody may know about a meeting: that it exists, and whose it is. */
-    async info({ code, guest }) {
+    async info({ code, guest, as }) {
       const m = await live('meetings', clean(code, 20))
       if (!m) return { exists: false }
       // `you`: whether the asking browser is the invitee, somebody else is, or
       // nobody has answered yet — so the page knows whether to offer to answer.
-      const you = !m.guestKey ? 'none' : isGuestSecret(guest) && m.guestKey === sha(guest) ? 'invitee' : 'other'
+      // With a name (`as`, the link's `name=`), the invitee of that name.
+      const k = nameKey(as)
+      const key = k ? m.guestKeys?.[k] : m.guestKey
+      const you = !key ? 'none' : isGuestSecret(guest) && key === sha(guest) ? 'invitee' : 'other'
       return { exists: true, organiser: m.ownerName, slot: publicSlot(m), you }
     },
 
@@ -365,7 +384,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
       const md = mode === 'pick' ? 'pick' : 'confirm'
       const t = md === 'confirm' ? cleanAt(at) : null
       if (md === 'confirm' && !t) throw new MeetError(400, 'a time')
-      let next = { ...m, slot: { at: t, minutes: cleanMinutes(minutes), mode: md, org: md === 'confirm', guest: false, title: clean(title, 60), by: clean(by, 40), with: clean(guests, 120), hours: md === 'pick' ? cleanHours(hours) : null }, expiresAt: now() + IDLE_MS }
+      let next = { ...m, slot: { at: t, minutes: cleanMinutes(minutes), mode: md, org: md === 'confirm', guest: false, yes: [], title: clean(title, 60), by: clean(by, 40), with: clean(guests, 120), hours: md === 'pick' ? cleanHours(hours) : null }, expiresAt: now() + IDLE_MS }
       await store.set('meetings', id, next)
       next = await tell(id, next, 'guest', md === 'pick' ? 'pick' : 'proposed', next.slot.by)
       return { slot: publicSlot(next) }
@@ -375,21 +394,31 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
      *  which confirms their side and asks the organiser; or without one, which
      *  confirms the organiser's proposal. The first guest to answer is the
      *  invitee from then on. */
-    async respond({ code, guest, at, name, tz }) {
-      const { id, m } = await guestMeeting(code, guest)
+    async respond({ code, guest, at, name, tz, as }) {
+      const { id, m, name: typed } = await guestMeeting(code, guest, as)
       if (!m.slot) throw new MeetError(409, 'no time to answer')
+      // Written the way the organiser wrote it, so the list reads as theirs.
+      const who = typed && (guestNames(m.slot.with).find((n) => nameKey(n) === nameKey(typed)) || typed)
       const t = at == null ? null : cleanAt(at)
       if (at != null && !t) throw new MeetError(400, 'a time')
       if (!t && !m.slot.at) throw new MeetError(409, 'pick a time')
       if (t && t !== m.slot.at && m.slot.hours && !withinHours(m.slot.hours, t, m.slot.minutes)) throw new MeetError(400, 'outside the hours')
-      const gname = clean(name, 40) || m.guestName || ''
+      const gname = who || clean(name, 40) || m.guestName || ''
       // The guest's own zone rides along, so the organiser can be told what the
       // time is on the guest's clock too.
       const gtz = cleanTz(tz) || m.slot.gtz || ''
-      const slot = t && t !== m.slot.at ? { ...m.slot, at: t, guest: true, org: false, gtz } : { ...m.slot, guest: true, gtz }
-      let next = { ...m, slot, guestKey: m.guestKey || sha(guest), guestName: gname }
+      const moved = !!t && t !== m.slot.at
+      let slot
+      if (who) {
+        // A named guest confirms for themselves; another time starts the
+        // round again, with only them having said yes to it.
+        const before = moved ? [] : (m.slot.yes || []).filter((y) => nameKey(y) !== nameKey(who))
+        const yes = [...before, who]
+        slot = { ...m.slot, ...(moved ? { at: t, org: false } : {}), yes, guest: allYes(m.slot.with, yes), gtz }
+      } else slot = moved ? { ...m.slot, at: t, guest: true, org: false, gtz } : { ...m.slot, guest: true, gtz }
+      let next = { ...m, slot, guestName: gname, ...(who ? {} : { guestKey: m.guestKey || sha(guest) }) }
       await store.set('meetings', id, next)
-      next = await tell(id, next, 'organiser', slot.org ? 'agreed' : 'picked', gname)
+      next = await tell(id, next, 'organiser', moved || !slot.org ? 'picked' : slot.guest ? 'agreed' : 'partly', gname)
       return { slot: publicSlot(next) }
     },
 
@@ -399,7 +428,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
     async unschedule({ token, code }) {
       const { id, m } = await ownMeeting(token, code)
       if (!m.slot) return { slot: null }
-      const answered = !!m.slot.guest
+      const answered = !!m.slot.guest || !!m.slot.yes?.length
       let next = { ...m, slot: null }
       await store.set('meetings', id, next)
       if (answered) next = await tell(id, next, 'guest', 'cleared', m.slot.by || m.ownerName)
@@ -418,14 +447,19 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
 
     /** A device that wants to be told: the organiser's (with their session) or
      *  the invitee's (with their secret, which a first subscribe claims). */
-    async subscribe({ token, code, guest, sub, locale, tz }) {
+    async subscribe({ token, code, guest, sub, locale, tz, as }) {
       const clean1 = cleanSub(sub)
       if (!clean1) throw new MeetError(400, 'subscription')
       const zone = cleanTz(tz)
       const entry = { sub: clean1, locale: locale === 'ar' ? 'ar' : 'en', ...(zone ? { tz: zone } : {}) }
       let id, m, key
       if (token) { ({ id, m } = await ownMeeting(token, code)); key = 'orgSubs' }
-      else { ({ id, m } = await guestMeeting(code, guest)); key = 'guestSubs'; if (!m.guestKey) m = { ...m, guestKey: sha(guest) } }
+      else {
+        let who
+        ;({ id, m, name: who } = await guestMeeting(code, guest, as)); key = 'guestSubs'
+        if (who) entry.name = who
+        else if (!m.guestKey) m = { ...m, guestKey: sha(guest) }
+      }
       const list = (m[key] || []).filter((x) => x.sub.endpoint !== clean1.endpoint)
       await store.set('meetings', id, { ...m, [key]: [...list, entry].slice(-5) })
       return { ok: true }
@@ -469,7 +503,8 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
         meetings.push({
           code: m.id, createdAt: m.createdAt || null, expiresAt: m.expiresAt,
           title: m.slot?.title || '', by: m.slot?.by || '', with: m.slot?.with || '', at: m.slot?.at || null, minutes: m.slot?.minutes || 0, mode: m.slot?.mode || null,
-          guestName: m.guestName || '', guestAnswered: !!m.guestKey,
+          guestName: m.guestName || '', guestAnswered: !!m.guestKey || !!Object.keys(m.guestKeys || {}).length,
+          guestsAnswered: Object.keys(m.guestKeys || {}), confirmedBy: m.slot?.yes || [],
           organiserDevices: (m.orgSubs || []).length, guestDevices: (m.guestSubs || []).length,
           background: !!bg,
         })

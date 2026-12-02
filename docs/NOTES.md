@@ -7666,7 +7666,16 @@ from the URL) to make that a config flip, not a rewrite. Trend home toward a
   **`unschedule` takes a slot back** (the organiser cleared or moved the time
   on their page, which used to change only their own address, so the guest's
   confirmation of the old time stood). The slot goes; a guest who had answered
-  is pushed "withdrew the time". A guest may answer again at any point (the
+  is pushed "withdrew the time". **Each named guest confirms for themselves**
+  (December 2026, "the point was to get the confirmation from separate
+  people"): the organiser's `with` names the guests, each gets a link with
+  `name=`, and the page sends it as `as`. The first browser to answer under a
+  name holds it (`guestKeys[name]`, a hash, like the single `guestKey`);
+  `slot.yes` lists who has confirmed, written the organiser's way, and
+  `slot.guest` turns true only once every name in `with` has. A named guest
+  moving the time starts the round again with only them. The organiser is
+  pushed "Ahmed confirmed the time" until the last. A link without a name
+  is the old single invitee, unchanged. A guest may answer again at any point (the
   server always allowed it; Sawi Kalam's panel now offers it). Calls' `splashExtra` host field is where the
   embedder draws its panel on the pre-call screen; its `holdJoin(true)` keeps
   a guest's "Ask to join" back while that panel asks them something first.
