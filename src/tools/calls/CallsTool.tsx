@@ -672,6 +672,7 @@ export default function CallsTool() {
       if (details.minutes) q.set('dur', String(details.minutes))
       if (details.title) q.set('title', details.title)
       if (details.by) q.set('by', details.by)
+      if (details.with) q.set('with', details.with)
     }
     if (debug) q.set('debug', '1')
     return `${localePath(locale, callsHost().base)}/join?${q.toString().replace(/%3A/g, ':')}`
@@ -1689,7 +1690,7 @@ export default function CallsTool() {
         <div className="w-full max-w-[22rem] flex flex-col items-center gap-5">
           {phoneLogo}
           {splash && !checking && !(incomingLink && !answered) && (
-            <h1 className="m-0 text-center text-[1.6rem] leading-tight text-[color:var(--sp-fg)] [overflow-wrap:anywhere]" data-testid="call-meeting-title">{meetingName(locale === 'ar', details.by, details.title)}</h1>
+            <h1 className="m-0 text-center text-[1.6rem] leading-tight text-[color:var(--sp-fg)] [overflow-wrap:anywhere]" data-testid="call-meeting-title">{meetingName(locale === 'ar', details.by, details.title, details.with)}</h1>
           )}
           {(startsAt || (splash && details.minutes)) && !checking && !(incomingLink && !answered) && (
             <p className="text-center text-[0.95rem] text-[color:color-mix(in_srgb,var(--sp-fg)_90%,transparent)]" data-testid="call-starts-at">

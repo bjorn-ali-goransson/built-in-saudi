@@ -30,8 +30,9 @@ export function parseAt(search: string): Date | null {
 
 /** What else a meeting's link can say about it, read back by whoever opens
  *  it: how long it runs, a title of the organiser's own, and the organiser's
- *  name. Like the time, there is no server to keep these, so the link does. */
-export interface MeetingDetails { minutes?: number; title?: string; by?: string }
+ *  name, and who it is with (names as the organiser typed them, comma-separated).
+ *  Like the time, there is no server to keep these, so the link does. */
+export interface MeetingDetails { minutes?: number; title?: string; by?: string; with?: string }
 
 /** The link to hand out: this site's join page for the room, with the time and
  *  the details that are set. */
@@ -42,6 +43,7 @@ export function meetingUrl(locale: string, code: string, at?: Date | null, more:
   if (more.minutes && more.minutes > 0) q.set('dur', String(Math.round(more.minutes)))
   if (more.title?.trim()) q.set('title', more.title.trim())
   if (more.by?.trim()) q.set('by', more.by.trim())
+  if (more.with?.trim()) q.set('with', more.with.trim())
   // atParam's colon is left readable: the link is read as well as tapped.
   return `${h.site}/${locale}${h.base}/join?${q.toString().replace(/%3A/g, ':')}`
 }
@@ -51,7 +53,7 @@ export function parseDetails(search: string): MeetingDetails {
   const q = new URLSearchParams(search)
   const dur = Number(q.get('dur'))
   const text = (k: string, max: number) => (q.get(k) || '').trim().slice(0, max) || undefined
-  return { minutes: Number.isInteger(dur) && dur > 0 && dur <= 24 * 60 ? dur : undefined, title: text('title', 60), by: text('by', 40) }
+  return { minutes: Number.isInteger(dur) && dur > 0 && dur <= 24 * 60 ? dur : undefined, title: text('title', 60), by: text('by', 40), with: text('with', 120) }
 }
 
 /** The start time, or the start and end when the meeting has a length. */

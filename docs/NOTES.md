@@ -7417,6 +7417,12 @@ from the URL) to make that a config flip, not a rewrite. Trend home toward a
   sends it with the line and link when the organiser asks a guest to agree a
   time, so the message shows what is asked before anybody opens the link (a
   static link preview cannot know the meeting).
+  A link may say who the meeting is with (`with=Ahmed, Layla`, `MeetingDetails.with`,
+  passed to `makeInvite` as `guests`): with no title of its own the meeting is then
+  named "Sara’s meeting with Ahmed and Layla" / «اجتماع سارة مع أحمد وليلى»
+  (`meetingName`'s fourth argument, joined by `Intl.ListFormat`), on the question's
+  picture and caption and the screen before the call. The invitation's "Join …"
+  title (`meetingTitle`) is left as it was: it is read by those very guests.
   **Knock visibility (#217):** the ONLY admit control used to live inside the
   participants dock, so a host on the chat tab (or with the dock closed) got a chime
   and nothing else. A knock now also badges the dock + toasts (`notify('p', …)`) and
