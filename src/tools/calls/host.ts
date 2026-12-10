@@ -48,6 +48,11 @@ export interface CallsHost {
    *  join", or the host's Start — while the panel asks something else first
    *  or the meeting is not due yet. */
   splashExtra: ((api: { holdJoin: (held: boolean) => void }) => ReactNode) | null
+  /** Told what happens to a call the HOST is in: `started` when they open it,
+   *  `joined` the first time somebody else is in it with them, `ended` when
+   *  they end it (Sawi Kalam keeps these on its meeting server, for the
+   *  organiser's list of meetings). null tells nobody. */
+  onCall: ((room: string, event: 'started' | 'joined' | 'ended') => void) | null
   /** The hosting app's name and colours, for what leaves the app: the invite
    *  picture, its caption, and the QR codes. bg/ink/soft/accent paint the picture
    *  (soft is the small print, accent the link); qr is the ink of every QR. */
@@ -60,7 +65,7 @@ export interface CallsHost {
   }
 }
 
-let host: CallsHost = { site: 'https://built-in-saudi.com', base: '/apps/calls', messagesBase: '/apps/messages', docs: null, callMe: true, newMeetingPath: null, pendingRoom: null, askNameFirst: true, meetingSplash: false, notifyPrompt: true, startOwn: true, splashLogo: null, splashExtra: null,
+let host: CallsHost = { site: 'https://built-in-saudi.com', base: '/apps/calls', messagesBase: '/apps/messages', docs: null, callMe: true, newMeetingPath: null, pendingRoom: null, askNameFirst: true, meetingSplash: false, notifyPrompt: true, startOwn: true, splashLogo: null, splashExtra: null, onCall: null,
   brand: { name: { en: 'Built in Saudi', ar: 'بُنِيَ في السعودية' }, bg: '#0e5a3f', ink: '#faf7f0', soft: 'rgba(250,247,240,0.82)', accent: '#d6a33f', qr: '#0e5a3f' } }
 
 export function configureCalls(h: Partial<CallsHost>) { host = { ...host, ...h } }

@@ -7685,8 +7685,14 @@ from the URL) to make that a config flip, not a rewrite. Trend home toward a
   guest name, counts of devices to notify and whether it has a picture, each
   with its `expiresAt`; never secrets or push addresses. `deleteMeeting` and
   `deleteAccount` (meetings + pictures, credentials, organiser) delete at once.
+  **What happened to a meeting's call is kept on it** (December 2026, for
+  Sawi Kalam's "My scheduled calls"): the organiser's call page reports
+  `callEvent` (`started`, the first `joined`, `ended`; Calls' `onCall` hook,
+  host only), and `touchedAt` is written by every action that changes the
+  meeting or by the organiser opening it (`claim`). `mine` lists the
+  organiser's meetings with these and the slot, through the same `find`.
   Meetings are keyed by code, so the store has a `find(col, field, value)`
-  (`where owner ==`, the automatic single-field index) for these two only.
+  (`where owner ==`, the automatic single-field index) for these and `mine`.
   The passkey stays on the device; the page says how to remove it. Hosting is
   decided by the embedder from `claim` before Calls mounts; the relay itself does
   not yet refuse a non-owner who forges the host role.

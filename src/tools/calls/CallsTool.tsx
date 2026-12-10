@@ -462,6 +462,15 @@ export default function CallsTool() {
   }, [waiting, isGuest])
   // In-call participants (excludes those still knocking in the lobby).
   const inCallPeers = [...roster].filter(([, i]) => i.inCall)
+  // What happened to the host's call, for an embedder that keeps it (onCall):
+  // each said once per room, so a re-render or a second guest says nothing new.
+  const told = useRef('')
+  useEffect(() => {
+    const tell = callsHost().onCall
+    if (isGuest || !room || !tell) return
+    if ((phase === 'hosting' || phase === 'live') && !told.current.startsWith(room + ':')) { told.current = room + ':started'; tell(room, 'started') }
+    if (inCallPeers.length > 0 && told.current === room + ':started') { told.current = room + ':joined'; tell(room, 'joined') }
+  }, [phase, room, isGuest, inCallPeers.length])
   // When a peer joins the call, the host sends the current whiteboard(s) so they
   // see scribbles made before they arrived. Everyone else dedupes by id (no-op).
   const prevInCall = useRef(0)
@@ -1015,6 +1024,7 @@ export default function CallsTool() {
       // every peer's poll returns closed → they're dropped into the ended screen,
       // told it was the organiser who ended it).
       rtc.current?.close('host'); try { localStorage.removeItem(HOST_KEY) } catch { /* */ }
+      if (room) { callsHost().onCall?.(room, 'ended'); told.current = '' }
       setEnded({ reason: 'ended', count: 0 }); rtc.current = null; resetLive(); setPhase('ended')
       history.replaceState(null, '', lobbyPath()) // clean URL: a reload (e.g. deploy) lands on the host lobby, not ?code= guest mode
     } else {

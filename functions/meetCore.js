@@ -56,7 +56,7 @@ function code7() {
 /**
  * store: { get(col, id) → obj | null, set(col, id, obj), del(col, id),
  *   find(col, field, value) → [{ id, ...obj }] }, all async. `find` is only
- *   for an organiser's own data (myData, deleteAccount): meetings are keyed by
+ *   for an organiser's own data (myData, mine, deleteAccount): meetings are keyed by
  *   their code, so the account cannot list them otherwise.
  * rp: { id: 'sawikalam.com', name: 'Sawi Kalam' }; origins: the page origins a
  * ceremony may come from. secret signs sessions.
@@ -356,7 +356,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
       for (let i = 0; i < 5; i++) {
         const code = code7()
         if (await live('meetings', code)) continue
-        await store.set('meetings', code, { owner: s.uid, ownerName: org.name || '', createdAt: now(), expiresAt: now() + IDLE_MS })
+        await store.set('meetings', code, { owner: s.uid, ownerName: org.name || '', createdAt: now(), touchedAt: now(), expiresAt: now() + IDLE_MS })
         return { code }
       }
       throw new MeetError(503, 'try again')
@@ -384,7 +384,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
       const md = mode === 'pick' ? 'pick' : 'confirm'
       const t = md === 'confirm' ? cleanAt(at) : null
       if (md === 'confirm' && !t) throw new MeetError(400, 'a time')
-      let next = { ...m, slot: { at: t, minutes: cleanMinutes(minutes), mode: md, org: md === 'confirm', guest: false, yes: [], title: clean(title, 60), by: clean(by, 40), with: clean(guests, 120), hours: md === 'pick' ? cleanHours(hours) : null }, expiresAt: now() + IDLE_MS }
+      let next = { ...m, slot: { at: t, minutes: cleanMinutes(minutes), mode: md, org: md === 'confirm', guest: false, yes: [], title: clean(title, 60), by: clean(by, 40), with: clean(guests, 120), hours: md === 'pick' ? cleanHours(hours) : null }, touchedAt: now(), expiresAt: now() + IDLE_MS }
       await store.set('meetings', id, next)
       next = await tell(id, next, 'guest', md === 'pick' ? 'pick' : 'proposed', next.slot.by)
       return { slot: publicSlot(next) }
@@ -416,7 +416,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
         const yes = [...before, who]
         slot = { ...m.slot, ...(moved ? { at: t, org: false } : {}), yes, guest: allYes(m.slot.with, yes), gtz }
       } else slot = moved ? { ...m.slot, at: t, guest: true, org: false, gtz } : { ...m.slot, guest: true, gtz }
-      let next = { ...m, slot, guestName: gname, ...(who ? {} : { guestKey: m.guestKey || sha(guest) }) }
+      let next = { ...m, slot, guestName: gname, touchedAt: now(), ...(who ? {} : { guestKey: m.guestKey || sha(guest) }) }
       await store.set('meetings', id, next)
       next = await tell(id, next, 'organiser', moved || !slot.org ? 'picked' : slot.guest ? 'agreed' : 'partly', gname)
       return { slot: publicSlot(next) }
@@ -429,7 +429,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
       const { id, m } = await ownMeeting(token, code)
       if (!m.slot) return { slot: null }
       const answered = !!m.slot.guest || !!m.slot.yes?.length
-      let next = { ...m, slot: null }
+      let next = { ...m, slot: null, touchedAt: now() }
       await store.set('meetings', id, next)
       if (answered) next = await tell(id, next, 'guest', 'cleared', m.slot.by || m.ownerName)
       return { slot: null }
@@ -439,7 +439,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
     async confirm({ token, code }) {
       const { id, m } = await ownMeeting(token, code)
       if (!m.slot?.at) throw new MeetError(409, 'no time to confirm')
-      let next = { ...m, slot: { ...m.slot, org: true } }
+      let next = { ...m, slot: { ...m.slot, org: true }, touchedAt: now() }
       await store.set('meetings', id, next)
       next = await tell(id, next, 'guest', 'confirmed', m.slot.by || m.ownerName)
       return { slot: publicSlot(next) }
@@ -469,7 +469,8 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
      *  kept apart from the meeting so the polled `info` stays small. A JPEG
      *  data URL; null removes it. */
     async setBackground({ token, code, image }) {
-      const { id } = await ownMeeting(token, code)
+      const { id, m } = await ownMeeting(token, code)
+      await store.set('meetings', id, { ...m, touchedAt: now() })
       if (image == null || image === '') { await store.del('meetBackgrounds', id); return { ok: true } }
       if (typeof image !== 'string' || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(image)) throw new MeetError(400, 'image')
       if (image.length > BG_MAX) throw new MeetError(413, 'image too large')
@@ -507,6 +508,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
           guestsAnswered: Object.keys(m.guestKeys || {}), confirmedBy: m.slot?.yes || [],
           organiserDevices: (m.orgSubs || []).length, guestDevices: (m.guestSubs || []).length,
           background: !!bg,
+          touchedAt: m.touchedAt || null, startedAt: m.startedAt || null, joinedAt: m.joinedAt || null, endedAt: m.endedAt || null,
         })
       }
       meetings.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
@@ -533,6 +535,43 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
       return { ok: true }
     },
 
+    /** What happened to a meeting's call, as the organiser's own page saw it
+     *  (the relay forgets a room within a day, so this is where it is kept):
+     *  `started` when they open it, `joined` the first time somebody else is
+     *  in it with them, `ended` when they end it. Only the organiser reports:
+     *  they host every call of theirs, so they see all three. A call opened
+     *  again is no longer ended. */
+    async callEvent({ token, code, event }) {
+      const { id, m } = await ownMeeting(token, code)
+      const t = now()
+      let next
+      if (event === 'started') next = { ...m, startedAt: t, endedAt: null }
+      else if (event === 'joined') next = { ...m, startedAt: m.startedAt || t, joinedAt: m.joinedAt || t, endedAt: null }
+      else if (event === 'ended') next = { ...m, endedAt: t }
+      else throw new MeetError(400, 'event')
+      await store.set('meetings', id, { ...next, touchedAt: t, expiresAt: t + IDLE_MS })
+      return { ok: true }
+    },
+
+    /** The signed-in organiser's meetings, for their list: what each is, its
+     *  time and who has confirmed, and what happened to its call. Newest first. */
+    async mine({ token }) {
+      const { s } = await organiser(token)
+      const list = []
+      for (const m of await store.find('meetings', 'owner', s.uid)) {
+        if (!(m.expiresAt > now())) continue
+        const sl = m.slot
+        list.push({
+          code: m.id, createdAt: m.createdAt || null, touchedAt: m.touchedAt || m.createdAt || null,
+          title: sl?.title || '', by: sl?.by || m.ownerName || '', with: sl?.with || '', at: sl?.at || null, minutes: sl?.minutes || 0, mode: sl?.mode || null,
+          organiserOk: !!sl?.org, guestOk: !!sl?.guest,
+          startedAt: m.startedAt || null, joinedAt: m.joinedAt || null, endedAt: m.endedAt || null,
+        })
+      }
+      list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+      return { meetings: list, now: now() }
+    },
+
     /** Is the signed-in organiser this meeting's owner? Starting it is a use, so
      *  the meeting and its organiser get another month. */
     async claim({ token, code }) {
@@ -541,7 +580,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
       const m = await live('meetings', id)
       if (!m) return { owner: false, exists: false }
       if (m.owner !== s.uid) return { owner: false, exists: true }
-      await store.set('meetings', id, { ...m, expiresAt: now() + IDLE_MS })
+      await store.set('meetings', id, { ...m, touchedAt: now(), expiresAt: now() + IDLE_MS })
       await touchOrganiser(s.uid, org)
       return { owner: true, exists: true }
     },
@@ -549,4 +588,4 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
 }
 
 /** The routes, so the function and the tests dispatch identically. */
-export const MEET_ACTIONS = ['registerOptions', 'register', 'loginOptions', 'login', 'create', 'info', 'claim', 'schedule', 'respond', 'confirm', 'unschedule', 'subscribe', 'setBackground', 'background', 'myData', 'deleteMeeting', 'deleteAccount']
+export const MEET_ACTIONS = ['registerOptions', 'register', 'loginOptions', 'login', 'create', 'info', 'claim', 'schedule', 'respond', 'confirm', 'unschedule', 'subscribe', 'setBackground', 'background', 'myData', 'deleteMeeting', 'deleteAccount', 'callEvent', 'mine']
