@@ -7325,6 +7325,17 @@ from the URL) to make that a config flip, not a rewrite. Trend home toward a
     fallback takes the highest-priority nominated pair. No TURN runs in specs:
     `__CALL_RELAY_NAMES` makes the named peers' legs read as relayed, and the
     three-person spec checks video still reaches the direct one.
+  - **The camera button looks for a direct route again** (asked December
+    2026: on the relay the camera was simply refused). With every leg relayed,
+    turning the camera on first calls `retryDirect`: `restartIce()` on each
+    relayed leg (perfect negotiation carries the new offer), then up to 8 s
+    (`__CALL_RETRY_DIRECT_FOR`) for a leg to read direct. ICE prefers direct
+    pairs, so a network that has moved (mobile back to wifi) or a relay pair
+    that only answered first goes direct and the camera turns on; a network
+    that truly blocks direct traffic stays on the relay, the call unbroken,
+    and the camera stays off with "Still no direct connection". TURN is NOT
+    dropped for the retry: a leg with no direct route would lose its voice
+    too. Specs wrap `restartIce` to clear `__CALL_RELAY_NAMES` (found) or not.
   - **A connection that does not come up is reported, never dropped quietly:**
     our own 25 s deadline (browsers wait ~30 s, Safari longer), then
     `onPeerFail` with a `ConnectFailure` — candidate TYPES each side gathered,

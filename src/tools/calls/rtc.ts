@@ -115,6 +115,9 @@ const disconnectGrace = () => (typeof window !== 'undefined' && (window as unkno
 type RelayHooks = { __CALL_RELAY_HOLD?: number; __CALL_RELAY_NAMES?: string[] }
 const hooks = (): RelayHooks => (typeof window !== 'undefined' ? (window as unknown as RelayHooks) : {})
 const relayHold = () => hooks().__CALL_RELAY_HOLD || 8_000
+// How long the camera button waits for an ICE restart to find a direct route
+// before saying the call is still relayed.
+const retryDirectFor = () => (typeof window !== 'undefined' && (window as unknown as { __CALL_RETRY_DIRECT_FOR?: number }).__CALL_RETRY_DIRECT_FOR) || 8_000
 const reconnectSilence = () => (typeof window !== 'undefined' && (window as unknown as { __CALL_RECONNECT_SILENCE?: number }).__CALL_RECONNECT_SILENCE) || 8_000
 // Both sides may notice the break and each ask the other to rebuild; a request
 // that arrives this soon after our own rebuild is the same break, not a new one.
@@ -691,6 +694,24 @@ export class CallRoom {
     if (all) { if (this.cam) await this.toggleCam(false); if (this.screenOn) this.stopScreen() }
     this.h.onRelayed?.(this.relayedIds())
   }
+  /** Look again for a direct route to every relayed leg: an ICE restart gathers
+   *  and checks every pair afresh, and ICE takes a direct pair whenever one
+   *  answers. A network that moved (mobile back to wifi) or a relay pair that
+   *  merely answered first then goes direct; one that truly blocks direct
+   *  traffic stays on the relay, and the call carries on unbroken either way.
+   *  Waits up to `retryDirectFor` for a relayed leg to come off the relay. */
+  async retryDirect(): Promise<boolean> {
+    const legs = [...this.peers.values()].filter((p) => p.info?.inCall && p.path === 'relay')
+    if (!legs.length) return true
+    for (const p of legs) { try { p.pc.restartIce() } catch { /* an old browser: nothing to retry */ } }
+    const until = Date.now() + retryDirectFor()
+    while (this.active && Date.now() < until) {
+      await sleep(500)
+      await this.watchPath()
+      if (!this.allRelayed) return true
+    }
+    return false
+  }
   /** In-call peers reached only through the relay (voice only). */
   relayedIds(): string[] { return [...this.peers].filter(([, p]) => p.info?.inCall && p.voiceOnly).map(([id]) => id) }
 
@@ -926,8 +947,11 @@ export class CallRoom {
   }
   /** Camera on → acquire and route it; off → stop it (releases the camera). */
   async toggleCam(on: boolean): Promise<boolean> {
-    // Refused rather than opened and not sent: a lit camera indicator with nothing
-    // going out is the one thing a private call must not do.
+    // Asking for the camera while every leg is relayed first looks for a direct
+    // route again (retryDirect). Still none: refused rather than opened and not
+    // sent, because a lit camera indicator with nothing going out is the one
+    // thing a private call must not do.
+    if (on && this.allRelayed) await this.retryDirect()
     if (on && this.allRelayed) return false
     if (on) {
       if (!this.videoTrack) {

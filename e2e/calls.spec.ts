@@ -1210,6 +1210,60 @@ test('a relayed leg goes voice only while video still goes directly to the other
   await a.close(); await b.close(); await c.close()
 })
 
+// With every leg on the relay the camera is off, and pressing it looks for a
+// direct route again (an ICE restart) before giving up: a network that has
+// moved back to wifi gets its video back without leaving the call. No TURN
+// server runs here, so __CALL_RELAY_NAMES reads Bea's leg as relayed, and the
+// restart is what takes her off it when `direct` says a direct route exists.
+for (const direct of [true, false]) {
+  test(`the camera button on the relay ${direct ? 'goes direct again and turns on' : 'stays off when no direct route is found'}`, async ({ browser }) => {
+    const a = await ctx(browser, base), b = await ctx(browser, base)
+    await a.addInitScript(`
+      window.__CALL_RELAY_HOLD = 300
+      window.__CALL_RETRY_DIRECT_FOR = 2000
+      window.__CALL_RELAY_NAMES = ['Bea']
+      window.__restarts = 0
+      const restart = RTCPeerConnection.prototype.restartIce
+      RTCPeerConnection.prototype.restartIce = function () {
+        window.__restarts++
+        if (${direct}) window.__CALL_RELAY_NAMES = []
+        return restart.call(this)
+      }
+    `)
+    const pa = await a.newPage(), pb = await b.newPage()
+    await pa.goto('/en/apps/calls')
+    await pa.getByTestId('call-name').fill('Host')
+    await pa.getByTestId('call-start').click()
+    await expect(pa.getByTestId('calls-live')).toBeVisible({ timeout: 20_000 })
+    await closeShare(pa)
+    const room = new URL(pa.url()).searchParams.get('code') || ''
+    await pb.goto(`/en/apps/calls?code=${room}`)
+    await pb.getByTestId('call-name').fill('Bea')
+    await pb.getByTestId('call-join').click()
+    await pa.getByTestId('call-admit').click({ timeout: 25_000 })
+    await expect(pb.getByTestId('calls-live')).toBeVisible({ timeout: 25_000 })
+    const bar = pa.getByTestId('call-relay-bar')
+    await expect(bar).toContainText('Connected through our relay server', { timeout: 20_000 })
+    const camBtn = pa.getByTestId('call-cam')
+    await expect(camBtn).toHaveAttribute('aria-pressed', 'false')
+    await camBtn.click()
+    await expect(pa.getByText('Looking for a direct connection')).toBeVisible()
+    if (direct) {
+      await expect(pa.getByText('Connected directly again')).toBeVisible({ timeout: 10_000 })
+      await expect(camBtn).toHaveAttribute('aria-pressed', 'true')
+      await expect(bar).toHaveCount(0)
+      // Bea receives the camera now that the leg is direct.
+      await expect.poll(() => pb.evaluate(() => [...document.querySelectorAll('video')].some((v) => (v.srcObject as MediaStream | null)?.getVideoTracks().some((t) => t.readyState === 'live'))), { timeout: 15_000 }).toBe(true)
+    } else {
+      await expect(pa.getByText('Still no direct connection')).toBeVisible({ timeout: 10_000 })
+      await expect(camBtn).toHaveAttribute('aria-pressed', 'false')
+      await expect(bar).toContainText('Connected through our relay server')
+    }
+    expect(await pa.evaluate(() => (window as never as { __restarts: number }).__restarts)).toBeGreaterThan(0)
+    await a.close(); await b.close()
+  })
+}
+
 // #214: a tile in the participants dock is ~120px wide, so sending a 960px frame
 // into it wastes ~40x the pixels it can show. The receiver measures its tile and
 // asks the sender over the data channel; the sender scales its encoder to match.

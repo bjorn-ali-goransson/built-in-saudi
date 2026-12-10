@@ -1092,8 +1092,13 @@ export default function CallsTool() {
     const v = !cam
     if (v && govRef.current.paused) govOverride.current = true // asked for video anyway
     if (!v) autoOff.current = false // their choice now, not ours to undo
+    // On the relay the press first looks for a direct route (rtc.retryDirect),
+    // which takes seconds: say so, or the camera seems to ignore the press.
+    const retrying = v && !!rtc.current?.allRelayed
+    if (retrying) screenToast(s.camRetry)
     setCam(v); const ok = await rtc.current?.toggleCam(v)
     if (v && ok === false) { setCam(false); if (rtc.current?.allRelayed) screenToast(s.camRelay) }
+    else if (retrying && ok) screenToast(s.camDirect)
   }
   useEffect(() => {
     if (phase !== 'live') return
