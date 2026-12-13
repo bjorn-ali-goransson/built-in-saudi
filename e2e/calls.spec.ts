@@ -450,7 +450,7 @@ test('a guest who leaves the lobby stays in the list, marked "left" with the tim
   // time, and his Let in is there but cannot be pressed.
   await cb.close()
   await expect(pa.getByTestId('call-lobby-left')).toContainText('Bob', { timeout: 20_000 })
-  await expect(pa.getByTestId('call-lobby-left-when')).toHaveText(/^left \d\d:\d\d$/)
+  await expect(pa.getByTestId('call-lobby-left-when')).toHaveText(/^left \d{1,2}:\d\d\s[AP]M$/)
   await expect(pa.getByTestId('call-lobby-left-admit')).toBeDisabled()
   await expect(pa.getByTestId('call-admit')).toHaveCount(0)
   await ca.close()
@@ -473,7 +473,7 @@ test('the floating lobby keeps a guest who left, struck through with the time, u
   await expect(pa.getByTestId('call-lobby-dismiss')).toHaveCount(0)
   await cb.close()
   await expect(pa.getByTestId('call-lobby-left')).toContainText('Bob', { timeout: 20_000 })
-  await expect(pa.getByTestId('call-lobby-left-when')).toHaveText(/^left \d\d:\d\d$/)
+  await expect(pa.getByTestId('call-lobby-left-when')).toHaveText(/^left \d{1,2}:\d\d\s[AP]M$/)
   await expect(pa.getByTestId('call-lobby-left-admit')).toBeDisabled()
   await pa.getByTestId('call-lobby-dismiss').click()
   await expect(pa.getByTestId('call-lobby-float')).toHaveCount(0)
