@@ -20,6 +20,7 @@ import { Button, Input } from '../../components/ui'
 import { SearchIcon, CogIcon, EditIcon, PhoneIcon, VideoCallIcon, BackIcon, InfoIcon, ArchiveIcon, BookmarkIcon, LockIcon, CloseIcon } from '../../components/icons'
 import { newCallCode } from '../../lib/callLink'
 import { takeIntent, type ShareIntent } from '../../lib/shareIntent'
+import { clockFormat } from '../../lib/clock12'
 
 let transport: MessageTransport | null = null
 function useMessages(): { store: MessageStore; transport: MessageTransport; v: number } {
@@ -261,7 +262,7 @@ function ConvRow({ c, store, s, locale, active, onClick }: { c: Conversation; st
   const peer = c.kind === 'dm' ? store.peerOf(c) : ''
   const typing = store.typingIn(c.id)
   const t = c.lastAt ? new Date(c.lastAt) : null
-  const when = t ? (Date.now() - t.getTime() < 86400_000 ? t.toLocaleTimeString(locale === 'ar' ? 'ar-SA' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) : t.toLocaleDateString(locale === 'ar' ? 'ar-SA' : 'en-GB', { day: 'numeric', month: 'short' })) : ''
+  const when = t ? (Date.now() - t.getTime() < 86400_000 ? clockFormat(locale === 'ar' ? 'ar-SA' : 'en-GB', { hour: 'numeric', minute: '2-digit' }).format(t) : t.toLocaleDateString(locale === 'ar' ? 'ar-SA' : 'en-GB', { day: 'numeric', month: 'short' })) : ''
   return (
     <button type="button" onClick={onClick} data-testid="conv-row" data-conv={c.id} data-unread={c.unread || 0}
       className={`w-full flex items-center gap-3 px-3 py-2.5 border-0 text-start cursor-pointer text-ink ${active ? 'bg-[color-mix(in_srgb,var(--green-500)_13%,transparent)]' : 'bg-transparent hover:bg-[color-mix(in_srgb,var(--ink)_4%,transparent)]'}`}>
@@ -474,7 +475,7 @@ function ScheduledBar({ store, conv, s, locale }: { store: MessageStore; conv: C
         <div key={o.key} className="flex items-center gap-2 text-[0.8rem]" data-testid="scheduled-item">
           <span>🕒</span>
           <span className="flex-1 min-w-0 truncate" dir="auto">{o.env.type === 'msg' ? plain(o.env.msg.text) : ''}</span>
-          <span className="text-ink-faint">{s.scheduledFor(new Date(o.sendAt!).toLocaleString(locale === 'ar' ? 'ar-SA' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' }))}</span>
+          <span className="text-ink-faint">{s.scheduledFor(clockFormat(locale === 'ar' ? 'ar-SA' : 'en-GB', { day: 'numeric', month: 'numeric', year: '2-digit', hour: 'numeric', minute: '2-digit' }).format(o.sendAt!))}</span>
           <button type="button" onClick={() => store.cancelScheduled(o.key)} className="bg-transparent border-0 underline cursor-pointer text-ink-soft" data-testid="scheduled-cancel">{s.cancelScheduled}</button>
         </div>
       ))}

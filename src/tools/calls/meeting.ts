@@ -7,6 +7,7 @@
 // guest still knocks and waits to be let in as with any call.
 import { HOST_KEY, code6 } from './helpers'
 import { callsHost } from './host'
+import { clockFormat } from '../../lib/clock12'
 
 /** A new room code, remembered as hosted here so opening its link makes us the host. */
 export function createMeeting(): string {
@@ -69,10 +70,9 @@ export function saudiClock(d: Date, zone?: string): boolean {
 /** The start time, or the start and end when the meeting has a length. With
  *  `zone`, on that zone's clock, which is named unless it is Saudi time. */
 export function formatWhen(d: Date, locale: string, minutes = 0, zone?: string): string {
-  const f = new Intl.DateTimeFormat(locale === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', ...(zone ? { timeZone: zone, ...(saudiClock(d, zone) ? {} : { timeZoneName: 'short' as const }) } : {}) })
+  const f = clockFormat(locale === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', ...(zone ? { timeZone: zone, ...(saudiClock(d, zone) ? {} : { timeZoneName: 'short' as const }) } : {}) })
   if (!minutes) return f.format(d)
-  // formatRange is in every engine this runs in; the lib target predates it.
-  return (f as Intl.DateTimeFormat & { formatRange(a: Date, b: Date): string }).formatRange(d, new Date(d.getTime() + minutes * 60_000))
+  return f.formatRange(d, new Date(d.getTime() + minutes * 60_000))
 }
 
 /** A length on its own, for a meeting with no start time. */
@@ -81,7 +81,7 @@ export function formatMinutes(minutes: number, locale: string): string {
   return new Intl.NumberFormat(locale === 'ar' ? 'ar' : 'en', { style: 'unit', unit, unitDisplay: 'long' }).format(unit === 'hour' ? minutes / 60 : minutes)
 }
 
-/** "Mon 2 Nov, 09:00" in the viewer's own timezone and language. */
+/** "Mon 2 Nov, 9:00 AM" in the viewer's own timezone and language. */
 export function formatAt(d: Date, locale: string): string {
-  return new Intl.DateTimeFormat(locale === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(d)
+  return clockFormat(locale === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(d)
 }

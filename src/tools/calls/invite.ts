@@ -4,6 +4,7 @@
 import QRCode from 'qrcode'
 import { callsHost } from './host'
 import { saudiClock } from './meeting'
+import { clockFormat } from '../../lib/clock12'
 
 // A canvas that is never added to the page has no direction to inherit, so it
 // lays Arabic out left to right: the colon lands on the wrong end and a time
@@ -85,9 +86,8 @@ function faces(font?: string) {
  *  naming it is noise. The call screen shows each viewer their own local time. */
 function atLine(at: Date, ar: boolean, minutes = 0, zone?: string) {
   const ksa = saudiClock(at, zone)
-  const f = new Intl.DateTimeFormat(ar ? 'ar-SA-u-ca-gregory' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', ...(zone ? { timeZone: zone } : {}), ...(ksa ? {} : { timeZoneName: 'short' }) })
-  // formatRange is in every engine this runs in; the lib target predates it.
-  return minutes > 0 ? (f as Intl.DateTimeFormat & { formatRange(a: Date, b: Date): string }).formatRange(at, new Date(at.getTime() + minutes * 60_000)) : f.format(at)
+  const f = clockFormat(ar ? 'ar-SA-u-ca-gregory' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', ...(zone ? { timeZone: zone } : {}), ...(ksa ? {} : { timeZoneName: 'short' }) })
+  return minutes > 0 ? f.formatRange(at, new Date(at.getTime() + minutes * 60_000)) : f.format(at)
 }
 
 /** Text that may be longer than the picture is wide (a long name in the title)

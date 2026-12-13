@@ -7,6 +7,7 @@ import { deliverySummary, fmtDur, tally, QUICK_REACTIONS, type Message, type Con
 import type { MessageStore } from './store'
 import type { Str } from './strings'
 import { FileIcon, MicIcon, PhoneIcon, VideoCallIcon, AddressPinIcon, CheckIcon, ClockIcon, DownloadIcon, BookmarkIcon } from '../../components/icons'
+import { clockFormat } from '../../lib/clock12'
 
 export function fmtSize(n: number): string {
   if (n < 1024) return `${n} B`
@@ -61,7 +62,7 @@ export function Bubble({ m, store, s, mine, names, group, showName, highlight, a
   if (m.kind === 'system') {
     return <div className="self-center text-[0.74rem] text-ink-faint bg-[color-mix(in_srgb,var(--ink)_6%,transparent)] rounded-md px-2.5 py-1 my-1" data-testid="msg-system">{s.sys[m.text] || m.text}</div>
   }
-  const time = new Date(m.at).toLocaleTimeString(locale === 'ar' ? 'ar-SA' : 'en-GB', { hour: '2-digit', minute: '2-digit' })
+  const time = clockFormat(locale === 'ar' ? 'ar-SA' : 'en-GB', { hour: 'numeric', minute: '2-digit' }).format(m.at)
   const jumbo = m.kind === 'text' && !m.reply && isJumboEmoji(m.text)
   const tone = mine ? 'bg-green-600 text-sand-100' : 'bg-[var(--surface)] text-ink border border-[color:var(--line-soft)]'
   const reactions = Object.entries(m.reactions || {}).filter(([, who]) => who.length)

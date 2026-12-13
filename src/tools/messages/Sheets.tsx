@@ -12,6 +12,7 @@ import { linkThisDevice, getMyCallLink } from '../../lib/callLink'
 import { storageEstimate, download } from '../../lib/docStore'
 import { CopyIcon, ShareIcon, ShieldIcon, LockIcon, TrashIcon, UserPlusIcon } from '../../components/icons'
 import { fmtSize } from './Bubble'
+import { clockFormat } from '../../lib/clock12'
 
 function Toggle({ checked, onChange, children, ...rest }: { checked: boolean; onChange(e: ChangeEvent<HTMLInputElement>): void; children: ReactNode; 'data-testid'?: string }) {
   return <Check><input type="checkbox" checked={checked} onChange={onChange} data-testid={rest['data-testid']} />{children}</Check>
@@ -315,7 +316,7 @@ export function PickContactSheet({ store, s, onClose, onPick }: { store: Message
 }
 
 export function MsgInfoSheet({ store, s, m, conv, locale, onClose }: { store: MessageStore; s: Str; m: Message; conv: Conversation; locale: string; onClose(): void }) {
-  const fmt = (t: number) => new Date(t).toLocaleString(locale === 'ar' ? 'ar-SA' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' })
+  const fmt = (t: number) => clockFormat(locale === 'ar' ? 'ar-SA' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(t)
   const rows = Object.entries(m.delivery || {})
   return (
     <Sheet onClose={onClose} data-testid="msg-info-sheet">

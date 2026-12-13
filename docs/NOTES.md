@@ -7336,6 +7336,12 @@ from the URL) to make that a config flip, not a rewrite. Trend home toward a
     and the camera stays off with "Still no direct connection". TURN is NOT
     dropped for the retry: a leg with no direct route would lose its voice
     too. Specs wrap `restartIce` to clear `__CALL_RELAY_NAMES` (found) or not.
+  - **Times are written on a 12-hour clock with AM/PM** (asked December 2026,
+    for Sawi Kalam's invitations and then the whole UI): `src/lib/clock12.ts`'s
+    `clockFormat` forces `hour12` and turns en-GB's "am" into "AM" (en-GB is
+    kept for its day-month order); `formatRange` writes "9:30 – 10:30 AM".
+    Calls, Messages and meetCore's pushes use it. ICU puts a narrow no-break
+    space (U+202F) before AM/PM, so a spec matches that gap with `\s`.
   - **A connection that does not come up is reported, never dropped quietly:**
     our own 25 s deadline (browsers wait ~30 s, Safari longer), then
     `onPeerFail` with a `ConnectFailure` — candidate TYPES each side gathered,

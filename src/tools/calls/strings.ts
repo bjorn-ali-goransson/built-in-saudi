@@ -1,3 +1,4 @@
+import { clockFormat } from '../../lib/clock12'
 // All user-facing copy for the Calls tool, EN + AR. Keep the two shapes identical.
 export const STR = {
   en: {
@@ -10,8 +11,8 @@ export const STR = {
     maximize: 'Maximise', restore: 'Restore', reactions: 'Reactions', dock: 'Panel', tags: 'Tags', addTag: 'Add a tag…', whoReacted: 'Reactions',
     copied: 'Invite link copied', copy: 'Copy link', copyDone: 'Copied!', shareQrUrl: 'Share QR + URL', shareHint: 'Share the link — people who open it appear here for you to let in.',
     lobbyList: 'Waiting in the lobby', admit: 'Let in', leftLobby: 'left',
-    leftAt: (at: number, locale: string) => `left ${new Date(at).toLocaleTimeString(locale === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB', { hour: '2-digit', minute: '2-digit' })}`,
-    leftLobbyLong: (at: number, locale: string) => `left the lobby at ${new Date(at).toLocaleTimeString(locale === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB', { hour: '2-digit', minute: '2-digit' })}, before being let in`, waitingHost: 'Waiting for the host to let you in…', cancel: 'Cancel',
+    leftAt: (at: number, locale: string) => `left ${clockFormat(locale === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB', { hour: 'numeric', minute: '2-digit' }).format(at)}`,
+    leftLobbyLong: (at: number, locale: string) => `left the lobby at ${clockFormat(locale === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB', { hour: 'numeric', minute: '2-digit' }).format(at)}, before being let in`, waitingHost: 'Waiting for the host to let you in…', cancel: 'Cancel',
     participants: 'Participants', endMeeting: 'End meeting', hangUp: 'Leave', sendFiles: 'Drop files', dropHere: 'Drop files to share with everyone', muteMe: 'Mute me', unmuteMe: 'Unmute',
     camOn: 'Turn camera on', camOff: 'Turn camera off', mutedBy: 'muted', muteThem: 'Mute for everyone', startsAt: (t: string) => `Starts ${t}`, verify: 'Check the connection is private', verifyTitle: (n: string) => `Check your call with ${n}`, verifyBody: (n: string) => `Read these numbers to ${n}, or have them read theirs to you. If they are the same, nobody is listening in between you.`, verifyNote: 'The numbers come from the keys your two browsers encrypt with. Each person you talk to has their own; they change when either of you rejoins.', verifyNotYet: 'Still connecting — try again in a moment.', filesTitle: 'Files', noPreview: 'No preview — download to open', download: 'Download',
     devices: 'Devices', camera: 'Camera', microphone: 'Microphone', speaker: 'Speaker', micSpeaker: 'Microphone and speaker', micSpeakerNote: 'The sound plays on the one you pick.',
@@ -111,8 +112,8 @@ export const STR = {
     maximize: 'تكبير', restore: 'استعادة', reactions: 'تفاعلات', dock: 'اللوحة', tags: 'كلمات', addTag: 'أضف كلمة…', whoReacted: 'التفاعلات',
     copied: 'تم نسخ رابط الدعوة', copy: 'نسخ الرابط', copyDone: 'تم النسخ!', shareQrUrl: 'مشاركة الرمز والرابط', shareHint: 'شارك الرابط — يظهر من يفتحه هنا لتسمح له بالدخول.',
     lobbyList: 'في غرفة الانتظار', admit: 'اسمح بالدخول', leftLobby: 'غادر',
-    leftAt: (at: number, locale: string) => `غادر ${new Date(at).toLocaleTimeString(locale === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB', { hour: '2-digit', minute: '2-digit' })}`,
-    leftLobbyLong: (at: number, locale: string) => `غادر غرفة الانتظار الساعة ${new Date(at).toLocaleTimeString(locale === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB', { hour: '2-digit', minute: '2-digit' })} قبل أن يُسمح له بالدخول`, waitingHost: 'بانتظار أن يسمح لك المضيف بالدخول…', cancel: 'إلغاء',
+    leftAt: (at: number, locale: string) => `غادر ${clockFormat(locale === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB', { hour: 'numeric', minute: '2-digit' }).format(at)}`,
+    leftLobbyLong: (at: number, locale: string) => `غادر غرفة الانتظار الساعة ${clockFormat(locale === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB', { hour: 'numeric', minute: '2-digit' }).format(at)} قبل أن يُسمح له بالدخول`, waitingHost: 'بانتظار أن يسمح لك المضيف بالدخول…', cancel: 'إلغاء',
     participants: 'المشاركون', endMeeting: 'إنهاء الاجتماع', hangUp: 'مغادرة', sendFiles: 'أفلت الملفات', dropHere: 'أفلت الملفات لمشاركتها مع الجميع', muteMe: 'اكتم صوتي', unmuteMe: 'ألغِ الكتم',
     camOn: 'تشغيل الكاميرا', camOff: 'إيقاف الكاميرا', mutedBy: 'كتم', muteThem: 'اكتم للجميع', startsAt: (t: string) => `يبدأ ${t}`, verify: 'تحقق من خصوصية الاتصال', verifyTitle: (n: string) => `تحقق من مكالمتك مع ${n}`, verifyBody: (n: string) => `اقرأ هذه الأرقام على ${n}، أو استمع إلى الأرقام التي تظهر عنده. إن تطابقت فلا أحد يتنصّت بينكما.`, verifyNote: 'الأرقام مأخوذة من المفاتيح التي يشفّر بها متصفحاكما. لكل شخص تتحدث معه أرقامه، وتتغيّر إذا أعاد أحدكما الانضمام.', verifyNotYet: 'ما زال الاتصال جارياً — حاول بعد لحظة.', filesTitle: 'الملفات', noPreview: 'لا معاينة — نزّل للفتح', download: 'تنزيل',
     devices: 'الأجهزة', camera: 'الكاميرا', microphone: 'الميكروفون', speaker: 'السماعة', micSpeaker: 'الميكروفون والسماعة', micSpeakerNote: 'يُسمع الصوت من الجهاز الذي تختاره.',

@@ -172,7 +172,9 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
     if (!at) return ''
     const tz = s.tz || slot.hours?.tz || 'UTC'
     try {
-      return new Intl.DateTimeFormat(s.locale === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: tz }).format(new Date(at))
+      // A 12-hour clock with AM/PM, as everywhere the meeting's time is shown.
+      return new Intl.DateTimeFormat(s.locale === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: tz })
+        .formatToParts(new Date(at)).map((p) => (p.type === 'dayPeriod' ? p.value.toUpperCase() : p.value)).join('')
     } catch { return '' }
   }
   const cleanTz = (tz) => {
