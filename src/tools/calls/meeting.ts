@@ -56,9 +56,20 @@ export function parseDetails(search: string): MeetingDetails {
   return { minutes: Number.isInteger(dur) && dur > 0 && dur <= 24 * 60 ? dur : undefined, title: text('title', 60), by: text('by', 40), with: text('with', 120) }
 }
 
-/** The start time, or the start and end when the meeting has a length. */
-export function formatWhen(d: Date, locale: string, minutes = 0): string {
-  const f = new Intl.DateTimeFormat(locale === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+/** Whether a time in `zone` reads as Saudi time (UTC+3): the clock anybody
+ *  reading an invitation here assumes, so it goes unnamed. */
+export function saudiClock(d: Date, zone?: string): boolean {
+  if (!zone) return d.getTimezoneOffset() === -180
+  try {
+    const name = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' }).formatToParts(d).find((p) => p.type === 'timeZoneName')?.value
+    return name === 'GMT+03:00'
+  } catch { return false }
+}
+
+/** The start time, or the start and end when the meeting has a length. With
+ *  `zone`, on that zone's clock, which is named unless it is Saudi time. */
+export function formatWhen(d: Date, locale: string, minutes = 0, zone?: string): string {
+  const f = new Intl.DateTimeFormat(locale === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', ...(zone ? { timeZone: zone, ...(saudiClock(d, zone) ? {} : { timeZoneName: 'short' as const }) } : {}) })
   if (!minutes) return f.format(d)
   // formatRange is in every engine this runs in; the lib target predates it.
   return (f as Intl.DateTimeFormat & { formatRange(a: Date, b: Date): string }).formatRange(d, new Date(d.getTime() + minutes * 60_000))

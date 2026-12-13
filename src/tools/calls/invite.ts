@@ -3,6 +3,7 @@
 // chunk) — so sharing the picture shares everything at once.
 import QRCode from 'qrcode'
 import { callsHost } from './host'
+import { saudiClock } from './meeting'
 
 // A canvas that is never added to the page has no direction to inherit, so it
 // lays Arabic out left to right: the colon lands on the wrong end and a time
@@ -46,6 +47,9 @@ export interface InviteOptions {
   at?: Date | null
   /** How long it runs: the time line then reads as a range ("09:30–10:30"). */
   minutes?: number
+  /** The time zone the time is written in (the meeting's own); unset, this
+   *  browser's. Named on the picture unless it is Saudi time. */
+  zone?: string
   /** The organiser's name, which turns the title into "Join <name>'s meeting". */
   host?: string
   /** The organiser's own wording for the title, in place of "Join my meeting".
@@ -79,9 +83,9 @@ function faces(font?: string) {
  *  forwarded to, so a time zone other than Saudi time is named; Saudi time
  *  (UTC+3, no daylight saving) is what anybody reading it here assumes, and
  *  naming it is noise. The call screen shows each viewer their own local time. */
-function atLine(at: Date, ar: boolean, minutes = 0) {
-  const ksa = at.getTimezoneOffset() === -180
-  const f = new Intl.DateTimeFormat(ar ? 'ar-SA-u-ca-gregory' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', ...(ksa ? {} : { timeZoneName: 'short' }) })
+function atLine(at: Date, ar: boolean, minutes = 0, zone?: string) {
+  const ksa = saudiClock(at, zone)
+  const f = new Intl.DateTimeFormat(ar ? 'ar-SA-u-ca-gregory' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', ...(zone ? { timeZone: zone } : {}), ...(ksa ? {} : { timeZoneName: 'short' }) })
   // formatRange is in every engine this runs in; the lib target predates it.
   return minutes > 0 ? (f as Intl.DateTimeFormat & { formatRange(a: Date, b: Date): string }).formatRange(at, new Date(at.getTime() + minutes * 60_000)) : f.format(at)
 }
@@ -197,7 +201,7 @@ async function drawMeeting(url: string, ar: boolean, when: string, host = '', ba
 
 export async function makeInvite(url: string, code: string, ar = false, opts: InviteOptions = {}): Promise<Blob> {
   const at = opts.at && !Number.isNaN(opts.at.getTime()) ? opts.at : null
-  const when = at ? atLine(at, ar, opts.meeting ? opts.minutes : 0) : ''
+  const when = at ? atLine(at, ar, opts.meeting ? opts.minutes : 0, opts.zone) : ''
   if (opts.meeting) return finish(await drawMeeting(url, ar, when, opts.host, opts.background, opts.title, opts.emoji, opts.ask?.trim(), opts.guests), url, ar, true, when, opts.host, opts.title, opts.ask?.trim(), opts.guests)
   // A start time takes a line of its own between the title and the QR.
   const drop = when ? 44 : 0
