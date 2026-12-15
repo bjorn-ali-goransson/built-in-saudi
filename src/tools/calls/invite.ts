@@ -51,6 +51,9 @@ export interface InviteOptions {
   /** The time zone the time is written in (the meeting's own); unset, this
    *  browser's. Named on the picture unless it is Saudi time. */
   zone?: string
+  /** The zone in words ("Riyadh time (GMT+3)"): printed on a line of its own
+   *  under the time, and after it in the caption, whatever the zone. */
+  zoneName?: string
   /** The organiser's name, which turns the title into "Join <name>'s meeting". */
   host?: string
   /** The organiser's own wording for the title, in place of "Join my meeting".
@@ -84,8 +87,8 @@ function faces(font?: string) {
  *  forwarded to, so a time zone other than Saudi time is named; Saudi time
  *  (UTC+3, no daylight saving) is what anybody reading it here assumes, and
  *  naming it is noise. The call screen shows each viewer their own local time. */
-function atLine(at: Date, ar: boolean, minutes = 0, zone?: string) {
-  const ksa = saudiClock(at, zone)
+function atLine(at: Date, ar: boolean, minutes = 0, zone?: string, named = false) {
+  const ksa = named || saudiClock(at, zone)
   const f = clockFormat(ar ? 'ar-SA-u-ca-gregory' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', ...(zone ? { timeZone: zone } : {}), ...(ksa ? {} : { timeZoneName: 'short' }) })
   return minutes > 0 ? f.formatRange(at, new Date(at.getTime() + minutes * 60_000)) : f.format(at)
 }
@@ -149,16 +152,18 @@ export function meetingName(ar: boolean, host = '', custom = '', guests = '') {
   return people ? (ar ? `${base} مع ${people}` : `${base} with ${people}`) : base
 }
 
-async function drawMeeting(url: string, ar: boolean, when: string, host = '', background = '', custom = '', emoji = '', ask = '', guests = ''): Promise<HTMLCanvasElement> {
+async function drawMeeting(url: string, ar: boolean, when: string, host = '', background = '', custom = '', emoji = '', ask = '', guests = '', zoneName = ''): Promise<HTMLCanvasElement> {
   const b = callsHost().brand
   const family = b.font || 'system-ui, sans-serif'
   const title = ask ? meetingName(ar, host, custom, guests) : meetingTitle(ar, host, custom)
-  if (b.font) await fontsReady(b.font, ask + title + when + url)
+  if (b.font) await fontsReady(b.font, ask + title + when + zoneName + url)
   const bg = background ? await loadImg(background).catch(() => null) : null
   const W = 620, qs = 360, qx = (W - qs) / 2
   // The question takes a line of its own above the title.
   const down = ask ? 44 : 0
-  const qy = (when ? 186 : 140) + down
+  // The time zone, when named, is a line of its own under the time.
+  const zoneDown = when && zoneName ? 32 : 0
+  const qy = (when ? 186 : 140) + down + zoneDown
   // The headline again under the link: a chat (WhatsApp) often shows only the
   // bottom of a tall picture, and a QR and a link alone do not say what for.
   const H = qy + qs + 156
@@ -179,6 +184,7 @@ async function drawMeeting(url: string, ar: boolean, when: string, host = '', ba
     x.fillStyle = b.soft; fit(x, title, W / 2, 86 + down, W - 72, '600', family, 28); x.fillStyle = b.ink
   } else fit(x, title, W / 2, 86, W - 72, '700', family, 44)
   if (when) { x.font = `600 24px ${family}`; x.fillText(when, W / 2, 136 + down) }
+  if (when && zoneName) { x.fillStyle = b.soft; fit(x, zoneName, W / 2, 136 + down + zoneDown, W - 72, '500', family, 20); x.fillStyle = b.ink }
   const qr = await QRCode.toDataURL(url, { margin: 1, width: qs, errorCorrectionLevel: emoji ? 'H' : 'M', color: { dark: b.qr, light: '#ffffff' } })
   x.fillStyle = '#ffffff'; x.fillRect(qx - 16, qy - 16, qs + 32, qs + 32)
   x.drawImage(await loadImg(qr), qx, qy, qs, qs)
@@ -201,8 +207,9 @@ async function drawMeeting(url: string, ar: boolean, when: string, host = '', ba
 
 export async function makeInvite(url: string, code: string, ar = false, opts: InviteOptions = {}): Promise<Blob> {
   const at = opts.at && !Number.isNaN(opts.at.getTime()) ? opts.at : null
-  const when = at ? atLine(at, ar, opts.meeting ? opts.minutes : 0, opts.zone) : ''
-  if (opts.meeting) return finish(await drawMeeting(url, ar, when, opts.host, opts.background, opts.title, opts.emoji, opts.ask?.trim(), opts.guests), url, ar, true, when, opts.host, opts.title, opts.ask?.trim(), opts.guests)
+  const zoneName = at && opts.meeting ? opts.zoneName?.trim() || '' : ''
+  const when = at ? atLine(at, ar, opts.meeting ? opts.minutes : 0, opts.zone, !!zoneName) : ''
+  if (opts.meeting) return finish(await drawMeeting(url, ar, when, opts.host, opts.background, opts.title, opts.emoji, opts.ask?.trim(), opts.guests, zoneName), url, ar, true, zoneName ? `${when}${ar ? '، ' : ', '}${zoneName}` : when, opts.host, opts.title, opts.ask?.trim(), opts.guests)
   // A start time takes a line of its own between the title and the QR.
   const drop = when ? 44 : 0
   const W = 620, H = 780 + drop

@@ -7697,6 +7697,9 @@ from the URL) to make that a config flip, not a rewrite. Trend home toward a
   host only), and `touchedAt` is written by every action that changes the
   meeting or by the organiser opening it (`claim`). `mine` lists the
   organiser's meetings with these and the slot, through the same `find`.
+  `claim` answers the owner with the same facts (`createdAt`, `startedAt`,
+  `joinedAt`, `endedAt`, and the server's `now`), so a meeting page resumed
+  hours later can say the meeting is old without fetching the whole list.
   Meetings are keyed by code, so the store has a `find(col, field, value)`
   (`where owner ==`, the automatic single-field index) for these and `mine`.
   The passkey stays on the device; the page says how to remove it. Hosting is

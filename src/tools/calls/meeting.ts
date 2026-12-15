@@ -68,11 +68,13 @@ export function saudiClock(d: Date, zone?: string): boolean {
 }
 
 /** The start time, or the start and end when the meeting has a length. With
- *  `zone`, on that zone's clock, which is named unless it is Saudi time. */
-export function formatWhen(d: Date, locale: string, minutes = 0, zone?: string): string {
-  const f = clockFormat(locale === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', ...(zone ? { timeZone: zone, ...(saudiClock(d, zone) ? {} : { timeZoneName: 'short' as const }) } : {}) })
-  if (!minutes) return f.format(d)
-  return f.formatRange(d, new Date(d.getTime() + minutes * 60_000))
+ *  `zone`, on that zone's clock, which is named unless it is Saudi time; with
+ *  `zoneName` too ("Riyadh time (GMT+3)"), named in those words whatever it
+ *  is, because the line is read by people in other zones. */
+export function formatWhen(d: Date, locale: string, minutes = 0, zone?: string, zoneName?: string): string {
+  const f = clockFormat(locale === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', ...(zone ? { timeZone: zone, ...(zoneName || saudiClock(d, zone) ? {} : { timeZoneName: 'short' as const }) } : {}) })
+  const when = minutes ? f.formatRange(d, new Date(d.getTime() + minutes * 60_000)) : f.format(d)
+  return zoneName ? `${when}${locale === 'ar' ? '، ' : ', '}${zoneName}` : when
 }
 
 /** A length on its own, for a meeting with no start time. */

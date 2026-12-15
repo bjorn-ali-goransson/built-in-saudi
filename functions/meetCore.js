@@ -575,7 +575,9 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
     },
 
     /** Is the signed-in organiser this meeting's owner? Starting it is a use, so
-     *  the meeting and its organiser get another month. */
+     *  the meeting and its organiser get another month. The owner is also told
+     *  when it was made and what happened to its call, so a meeting page left
+     *  open (an installed app resumed hours later) can say it is old. */
     async claim({ token, code }) {
       const { s, org } = await organiser(token)
       const id = clean(code, 20)
@@ -584,7 +586,7 @@ export function meetService({ store, secret, rp, origins, now = () => Date.now()
       if (m.owner !== s.uid) return { owner: false, exists: true }
       await store.set('meetings', id, { ...m, touchedAt: now(), expiresAt: now() + IDLE_MS })
       await touchOrganiser(s.uid, org)
-      return { owner: true, exists: true }
+      return { owner: true, exists: true, createdAt: m.createdAt || null, startedAt: m.startedAt || null, joinedAt: m.joinedAt || null, endedAt: m.endedAt || null, now: now() }
     },
   }
 }
