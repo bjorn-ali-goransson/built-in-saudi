@@ -28,6 +28,7 @@ import { Contacts } from './Contacts'
 import { CallHistory } from './CallHistory'
 import { LocationMap, type GeoPin } from './LocationMap'
 import { addCall } from '../../lib/callHistory'
+import { listenForSpeech } from './mutedSpeech'
 import { useContacts } from '../../lib/contacts'
 import { claimCallLink, getMyCallLink, reportMissedCall, ringCallLink } from '../../lib/callLink'
 
@@ -225,6 +226,19 @@ export default function CallsTool() {
   // permission is granted, so we re-enumerate whenever the cam/mic turn on.
   const [mediaDevices, setMediaDevices] = useState<MediaDeviceInfo[]>([])
   const [camId, setCamId] = useState(''), [micId, setMicId] = useState(''), [spkId, setSpkId] = useState('')
+  // "You're muted — unmute?": talking while muted is heard on this device
+  // only (mutedSpeech.ts). ✕ quiets it until the mic is next turned on.
+  const [mutedTalking, setMutedTalking] = useState(false), [mutedQuiet, setMutedQuiet] = useState(false)
+  useEffect(() => {
+    if (mic) setMutedQuiet(false)
+    if (phase !== 'live' || mic || mutedQuiet) { setMutedTalking(false); return }
+    return listenForSpeech(micId || undefined, () => setMutedTalking(true))
+  }, [phase, mic, micId, mutedQuiet])
+  useEffect(() => {
+    if (!mutedTalking) return
+    const t = window.setTimeout(() => setMutedTalking(false), 8000)
+    return () => window.clearTimeout(t)
+  }, [mutedTalking])
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null)
   const [editingName, setEditingName] = useState(false)
   // A rename reaches the others too, not only this screen; settled briefly so
@@ -2518,6 +2532,17 @@ export default function CallsTool() {
         <IconBtn onClick={() => hangup()} title={isGuest ? s.hangUp : s.endMeeting} danger big>{isGuest ? <PhoneIcon /> : <EndCallIcon />}</IconBtn>
       </footer>
 
+      {mutedTalking && !mic && (
+        <div role="status" data-testid="call-muted-talking"
+          className="fixed bottom-16 max-[640px]:bottom-20 left-1/2 -translate-x-1/2 z-[91] flex items-center gap-2 ps-4 pe-1 py-1 bg-[var(--surface)] text-ink border border-[color:var(--line)] rounded-md shadow-[var(--shadow-md)] text-[0.9rem] whitespace-nowrap">
+          <MicOffIcon />
+          <span>{s.mutedTalking}</span>
+          <button type="button" onClick={() => { setMutedTalking(false); void toggleMic() }} data-testid="call-muted-talking-unmute"
+            className="h-8 px-3 rounded-md border-0 bg-green-600 text-sand-100 font-semibold cursor-pointer">{s.unmuteMe}</button>
+          <button type="button" onClick={() => { setMutedTalking(false); setMutedQuiet(true) }} aria-label={s.close} title={s.close} data-testid="call-muted-talking-dismiss"
+            className="w-8 h-8 grid place-items-center rounded-md bg-transparent border-0 cursor-pointer text-[1.05rem] leading-none opacity-70 hover:opacity-100">✕</button>
+        </div>
+      )}
       {toast && <div className="fixed bottom-16 max-[640px]:bottom-20 left-1/2 -translate-x-1/2 z-[90] bg-green-700 text-sand-100 px-4 py-2 rounded-md shadow-[var(--shadow-md)] text-[0.9rem]">{toast}</div>}
     </div>,
     document.body,
