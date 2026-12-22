@@ -144,6 +144,12 @@ export default function CallsTool() {
   const reconnectingRef = useRef(reconnectingIds); reconnectingRef.current = reconnectingIds
   // Peers reached only through our relay (voice only to them), and whether that is everybody.
   const [relayed, setRelayed] = useState<{ ids: string[]; all: boolean }>({ ids: [], all: false })
+  // The relay bar, put away: which relayed legs it was about when it was. It
+  // comes back when that changes (somebody else's leg goes through the relay,
+  // or every leg does), and once the relay is left it is forgotten, so going
+  // through it again is said again.
+  const [relayDismissed, setRelayDismissed] = useState('')
+  const relayKey = `${relayed.all ? 'all' : 'some'}:${[...relayed.ids].sort().join(',')}`
   const [declineTarget, setDeclineTarget] = useState<{ room: string; mode: 'screen' | 'banner' } | null>(null)
   const addWindowRef = useRef(0) // admit knockers until this time (owner chose "Add to call")
 
@@ -631,6 +637,7 @@ export default function CallsTool() {
             setCam(false); setSharing(false); setScreenStream(null)
             setToast(s.relayOn); window.clearTimeout(toastT.current); toastT.current = window.setTimeout(() => setToast(''), 8000)
           }
+          if (!ids.length) setRelayDismissed('')
           return { ids, all }
         })
       },
@@ -2003,7 +2010,7 @@ export default function CallsTool() {
   // Portal to <body> so `fixed inset-0` truly covers the viewport (an animated/
   // transformed ancestor would otherwise become its containing block).
   return createPortal(
-    <div className="fixed inset-0 z-[80] flex flex-col bg-[var(--bg)]" data-testid="calls-live"
+    <div className="fixed inset-0 z-[80] flex flex-col bg-[var(--bg)]" data-testid="calls-live" data-relayed={relayed.ids.length}
       onDragEnter={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); dragDepth.current++; setDragOver(true) } }}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault() }}
       onDragLeave={() => { dragDepth.current = Math.max(0, dragDepth.current - 1); if (dragDepth.current === 0) setDragOver(false) }}
@@ -2131,10 +2138,12 @@ export default function CallsTool() {
       {/* The lasting record of the relay: video stopping with no reason on screen
           reads as a broken call. Only the relayed legs go without video, so the
           bar names who they are; video still goes directly to everybody else. */}
-      {relayed.ids.length > 0 && (
-        <div className="flex items-center gap-2.5 px-3 py-1.5 border-b border-[color:var(--line)] bg-[color-mix(in_srgb,var(--gold-500)_14%,var(--surface))] text-[0.82rem] text-ink leading-snug" data-testid="call-relay-bar">
+      {relayed.ids.length > 0 && relayDismissed !== relayKey && (
+        <div className="flex items-center gap-2.5 ps-3 pe-1 py-1 border-b border-[color:var(--line)] bg-[color-mix(in_srgb,var(--gold-500)_14%,var(--surface))] text-[0.82rem] text-ink leading-snug" data-testid="call-relay-bar">
           <span className="w-2 h-2 rounded-full bg-[var(--gold-500)] shrink-0" aria-hidden="true" />
-          {relayed.all ? s.relayOn : `${s.relayWith} ${relayed.ids.map((id) => roster.get(id)?.name || '•').join(locale === 'ar' ? '، ' : ', ')}${s.relayWhy}`}
+          <span className="flex-1">{relayed.all ? s.relayOn : `${s.relayWith} ${relayed.ids.map((id) => roster.get(id)?.name || '•').join(locale === 'ar' ? '، ' : ', ')}${s.relayWhy}`}</span>
+          <button type="button" onClick={() => setRelayDismissed(relayKey)} aria-label={s.close} title={s.close} data-testid="call-relay-dismiss"
+            className="flex-none grid place-items-center w-8 h-8 rounded-md bg-transparent border-0 cursor-pointer text-[1.05rem] leading-none opacity-70 hover:opacity-100">✕</button>
         </div>
       )}
       {(recording || recFinishing || recBy.size > 0) && (

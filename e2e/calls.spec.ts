@@ -1264,6 +1264,42 @@ for (const direct of [true, false]) {
   })
 }
 
+// The relay bar can be put away, and stays away while the same legs are
+// relayed; it is said again once the relay is left and gone through again.
+// `data-relayed` on the call is how the spec sees the relay while the bar is away.
+test('the relay bar can be dismissed, and comes back when the relay does', async ({ browser }) => {
+  const a = await ctx(browser, base), b = await ctx(browser, base)
+  await a.addInitScript(`window.__CALL_RELAY_HOLD = 300; window.__CALL_RELAY_NAMES = ['Bea']`)
+  const pa = await a.newPage(), pb = await b.newPage()
+  await pa.goto('/en/apps/calls')
+  await pa.getByTestId('call-name').fill('Host')
+  await pa.getByTestId('call-start').click()
+  await expect(pa.getByTestId('calls-live')).toBeVisible({ timeout: 20_000 })
+  await closeShare(pa)
+  const room = new URL(pa.url()).searchParams.get('code') || ''
+  await pb.goto(`/en/apps/calls?code=${room}`)
+  await pb.getByTestId('call-name').fill('Bea')
+  await pb.getByTestId('call-join').click()
+  await pa.getByTestId('call-admit').click({ timeout: 25_000 })
+  await expect(pb.getByTestId('calls-live')).toBeVisible({ timeout: 25_000 })
+  const bar = pa.getByTestId('call-relay-bar')
+  await expect(bar).toContainText('Connected through our relay server', { timeout: 20_000 })
+
+  await pa.getByTestId('call-relay-dismiss').click()
+  await expect(bar).toHaveCount(0)
+  // Still relayed, still away: several heartbeats re-read the path meanwhile.
+  await pa.waitForTimeout(5_000)
+  await expect(pa.getByTestId('calls-live')).toHaveAttribute('data-relayed', '1')
+  await expect(bar).toHaveCount(0)
+
+  // Off the relay, then on it again: said again.
+  await pa.evaluate(() => { (window as never as { __CALL_RELAY_NAMES: string[] }).__CALL_RELAY_NAMES = [] })
+  await expect(pa.getByTestId('calls-live')).toHaveAttribute('data-relayed', '0', { timeout: 10_000 })
+  await pa.evaluate(() => { (window as never as { __CALL_RELAY_NAMES: string[] }).__CALL_RELAY_NAMES = ['Bea'] })
+  await expect(bar).toContainText('Connected through our relay server', { timeout: 10_000 })
+  await a.close(); await b.close()
+})
+
 // #214: a tile in the participants dock is ~120px wide, so sending a 960px frame
 // into it wastes ~40x the pixels it can show. The receiver measures its tile and
 // asks the sender over the data channel; the sender scales its encoder to match.
